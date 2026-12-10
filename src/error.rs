@@ -1,0 +1,116 @@
+//! Erreurs VXS : chaque erreur porte un genre, un message et, si possible,
+//! la position (span) dans le source, pour des messages précis.
+
+use std::fmt;
+
+/// Position dans le source : octets [start, end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn new(start: usize, end: usize) -> Self {
+        Span { start, end }
+    }
+    pub fn to(self, other: Span) -> Span {
+        Span::new(self.start.min(other.start), self.end.max(other.end))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    Syntax,
+    Type,
+    Name,
+    Permission,
+    Command,
+    Io,
+}
+
+impl ErrorKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ErrorKind::Syntax => "syntaxe",
+            ErrorKind::Type => "type",
+            ErrorKind::Name => "nom",
+            ErrorKind::Permission => "permission",
+            ErrorKind::Command => "commande",
+            ErrorKind::Io => "e/s",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VxsError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub span: Option<Span>,
+}
+
+pub type Result<T> = std::result::Result<T, VxsError>;
+
+impl VxsError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        VxsError { kind, message: message.into(), span: None }
+    }
+    pub fn at(kind: ErrorKind, message: impl Into<String>, span: Span) -> Self {
+        VxsError { kind, message: message.into(), span: Some(span) }
+    }
+    /// Ajoute une position si l'erreur n'en a pas encore.
+    pub fn with_span(mut self, span: Span) -> Self {
+        if self.span.is_none() {
+            self.span = Some(span);
+        }
+        self
+    }
+
+    /// Message lisible avec la ligne fautive et un soulignement.
+    pub fn render(&self, source: &str, file: &str) -> String {
+        let head = format!("erreur de {} : {}", self.kind.label(), self.message);
+        let Some(span) = self.span else { return head };
+        let start = span.start.min(source.len());
+        let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = source[start..].find('\n').map_or(source.len(), |i| start + i);
+        let line_no = source[..start].matches('\n').count() + 1;
+        let col = source[line_start..start].chars().count();
+        let width = source[start..span.end.clamp(start, line_end)].chars().count().max(1);
+        format!(
+            "{head}\n  --> {file}:{line_no}:{}\n   |\n   | {}\n   | {}{}",
+            col + 1,
+            &source[line_start..line_end],
+            " ".repeat(col),
+            "^".repeat(width)
+        )
+    }
+}
+
+impl fmt::Display for VxsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "erreur de {} : {}", self.kind.label(), self.message)
+    }
+}
+
+impl std::error::Error for VxsError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_points_to_column() {
+        let src = "let a = 1\nprint $b\n";
+        let e = VxsError::at(ErrorKind::Name, "variable inconnue", Span::new(16, 18));
+        let r = e.render(src, "t.vxs");
+        assert!(r.contains("t.vxs:2:7"), "{r}");
+        assert!(r.contains("print $b"));
+        assert!(r.contains("      ^^"));
+    }
+
+    #[test]
+    fn render_without_span() {
+        let e = VxsError::new(ErrorKind::Io, "boom");
+        assert_eq!(e.render("", "x"), "erreur de e/s : boom");
+    }
+}

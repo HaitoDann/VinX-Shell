@@ -1,0 +1,147 @@
+//! Arbre de syntaxe abstraite (AST).
+//!
+//! Point clé de sécurité : les arguments d'une commande sont des `Expr`
+//! déjà séparés. Aucune étape ultérieure ne redécoupe du texte.
+
+use crate::error::Span;
+use crate::lexer::StrPart;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub stmts: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Let { name: String, mutable: bool, value: Pipeline, span: Span },
+    Assign { name: String, value: Pipeline, span: Span },
+    If { cond: Expr, then: Block, otherwise: Option<Block>, span: Span },
+    For { var: String, iter: Expr, body: Block, span: Span },
+    Pipeline(Pipeline),
+}
+
+pub type Block = Vec<Stmt>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pipeline {
+    pub elements: Vec<Element>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Element {
+    /// Une commande : builtin ou programme externe.
+    Command(Command),
+    /// `where <condition>` : les noms nus désignent les champs de la ligne.
+    Where { cond: Expr, span: Span },
+    /// Une valeur placée en tête de pipeline (`$x`, `[1, 2]`, `42`…).
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub name: String,
+    /// `^nom` : force un programme externe.
+    pub external: bool,
+    pub args: Vec<Arg>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arg {
+    /// Valeur positionnelle, toujours un seul argument.
+    Positional(Expr),
+    /// `--nom` (passé tel quel aux programmes externes).
+    Flag { name: String, span: Span },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    Nothing,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Size(u64),
+    String(String),
+    Path(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind {
+    Literal(Literal),
+    /// Chaîne interpolée `"… {x} …"`.
+    Interp(Vec<StrPart>),
+    Var(String),
+    /// Nom nu dans un `where` : champ de la ligne courante.
+    Field(String),
+    Access(Box<Expr>, String),
+    List(Vec<Expr>),
+    Record(Vec<(String, Expr)>),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// `( pipeline )`
+    Sub(Box<Pipeline>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, span: Span) -> Self {
+        Expr { kind, span }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn construct_nested_expression() {
+        let one = Expr::new(ExprKind::Literal(Literal::Int(1)), Span::new(0, 1));
+        let two = Expr::new(ExprKind::Literal(Literal::Int(2)), Span::new(4, 5));
+        let sum = Expr::new(ExprKind::Binary(BinOp::Add, Box::new(one.clone()), Box::new(two)), Span::new(0, 5));
+        let ExprKind::Binary(op, l, _) = &sum.kind else { panic!() };
+        assert_eq!(*op, BinOp::Add);
+        assert_eq!(**l, one);
+    }
+
+    #[test]
+    fn command_args_are_separate_values() {
+        let cmd = Command {
+            name: "rm".into(),
+            external: false,
+            args: vec![Arg::Positional(Expr::new(
+                ExprKind::Literal(Literal::String("a b; c".into())),
+                Span::default(),
+            ))],
+            span: Span::default(),
+        };
+        assert_eq!(cmd.args.len(), 1);
+    }
+}

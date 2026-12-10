@@ -1,0 +1,633 @@
+//! Parser : descente récursive pour les instructions, Pratt pour les
+//! expressions. Une erreur de syntaxe arrête tout *avant* l'exécution.
+//!
+//! Règle de décision « commande ou valeur ? » en tête de pipeline :
+//! un mot qui commence par une lettre (`ls`, `git`) est une commande ;
+//! tout le reste (`42`, `~/docs`, `"txt"`, `$x`, `[1]`) est une valeur.
+//! `^nom` force un programme externe (ex. `^./build.sh`).
+
+use crate::ast::*;
+use crate::error::{ErrorKind, Result, Span, VxsError};
+use crate::lexer::{lex, StrPart, Token, TokenKind};
+
+const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null"];
+
+pub fn parse(src: &str) -> Result<Program> {
+    let tokens = lex(src)?;
+    let mut p = Parser { tokens, pos: 0, in_where: false };
+    p.program()
+}
+
+/// Interprète un mot nu comme littéral typé.
+pub fn classify_word(w: &str) -> Literal {
+    match w {
+        "true" => return Literal::Bool(true),
+        "false" => return Literal::Bool(false),
+        _ => {}
+    }
+    if let Ok(i) = w.parse::<i64>() {
+        return Literal::Int(i);
+    }
+    if w.bytes().next().is_some_and(|b| b.is_ascii_digit() || b == b'-') && w.contains('.') {
+        if let Ok(f) = w.parse::<f64>() {
+            return Literal::Float(f);
+        }
+    }
+    if let Some(sz) = parse_size(w) {
+        return Literal::Size(sz);
+    }
+    if w == "~" || w == "." || w == ".." || w.starts_with("~/") || w.starts_with('/') || w.starts_with("./") || w.starts_with("../") {
+        return Literal::Path(w.to_string());
+    }
+    Literal::String(w.to_string())
+}
+
+/// `10kb`, `1.5mb`, `3gib`… (kb = 1000, kib = 1024).
+pub fn parse_size(w: &str) -> Option<u64> {
+    let lower = w.to_ascii_lowercase();
+    let split = lower.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let (num, unit) = lower.split_at(split);
+    let mult: u64 = match unit {
+        "b" => 1,
+        "kb" => 1_000,
+        "mb" => 1_000_000,
+        "gb" => 1_000_000_000,
+        "tb" => 1_000_000_000_000,
+        "kib" => 1 << 10,
+        "mib" => 1 << 20,
+        "gib" => 1 << 30,
+        "tib" => 1 << 40,
+        _ => return None,
+    };
+    let n: f64 = num.parse().ok()?;
+    Some((n * mult as f64).round() as u64)
+}
+
+fn is_command_word(w: &str) -> bool {
+    w.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !KEYWORDS.contains(&w)
+        && matches!(classify_word(w), Literal::String(_))
+}
+
+fn binop(w: &str) -> Option<(BinOp, u8)> {
+    Some(match w {
+        "or" => (BinOp::Or, 1),
+        "and" => (BinOp::And, 2),
+        "==" => (BinOp::Eq, 3),
+        "!=" => (BinOp::Ne, 3),
+        "<" => (BinOp::Lt, 3),
+        "<=" => (BinOp::Le, 3),
+        ">" => (BinOp::Gt, 3),
+        ">=" => (BinOp::Ge, 3),
+        "+" => (BinOp::Add, 4),
+        "-" => (BinOp::Sub, 4),
+        "*" => (BinOp::Mul, 5),
+        "/" => (BinOp::Div, 5),
+        _ => return None,
+    })
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+    in_where: bool,
+}
+
+impl Parser {
+    fn peek(&self) -> &Token {
+        &self.tokens[self.pos]
+    }
+    fn kind(&self) -> &TokenKind {
+        &self.peek().kind
+    }
+    fn next(&mut self) -> Token {
+        let t = self.tokens[self.pos].clone();
+        if self.pos < self.tokens.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+    fn prev_end(&self) -> usize {
+        if self.pos == 0 { 0 } else { self.tokens[self.pos - 1].span.end }
+    }
+    fn is_word(&self, w: &str) -> bool {
+        matches!(self.kind(), TokenKind::Word(x) if x == w)
+    }
+    fn err<T>(&self, msg: impl Into<String>) -> Result<T> {
+        Err(VxsError::at(ErrorKind::Syntax, msg, self.peek().span))
+    }
+    fn describe(&self) -> String {
+        match self.kind() {
+            TokenKind::Word(w) => format!("`{w}`"),
+            TokenKind::Str(_) => "une chaîne".into(),
+            TokenKind::Var { name, .. } => format!("`${name}`"),
+            TokenKind::Newline => "une fin de ligne".into(),
+            TokenKind::Eof => "la fin du fichier".into(),
+            TokenKind::Pipe => "`|`".into(),
+            TokenKind::Semi => "`;`".into(),
+            TokenKind::Comma => "`,`".into(),
+            TokenKind::LBrace => "`{`".into(),
+            TokenKind::RBrace => "`}`".into(),
+            TokenKind::LParen => "`(`".into(),
+            TokenKind::RParen => "`)`".into(),
+            TokenKind::LBracket => "`[`".into(),
+            TokenKind::RBracket => "`]`".into(),
+            TokenKind::Comment | TokenKind::Error(_) => "un jeton invalide".into(),
+        }
+    }
+    fn expect(&mut self, k: TokenKind, what: &str) -> Result<Span> {
+        if *self.kind() == k {
+            Ok(self.next().span)
+        } else {
+            self.err(format!("{what} attendu, trouvé {}", self.describe()))
+        }
+    }
+    fn skip_newlines(&mut self) {
+        while *self.kind() == TokenKind::Newline {
+            self.next();
+        }
+    }
+    fn skip_separators(&mut self) {
+        while matches!(self.kind(), TokenKind::Newline | TokenKind::Semi) {
+            self.next();
+        }
+    }
+    /// Index du prochain jeton qui n'est pas une fin de ligne.
+    fn peek_past_newlines(&self) -> &TokenKind {
+        let mut i = self.pos;
+        while self.tokens[i].kind == TokenKind::Newline && i < self.tokens.len() - 1 {
+            i += 1;
+        }
+        &self.tokens[i].kind
+    }
+    fn ident(&mut self, what: &str) -> Result<(String, Span)> {
+        match self.kind().clone() {
+            TokenKind::Word(w) if w.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+                && w.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && !KEYWORDS.contains(&w.as_str()) =>
+            {
+                Ok((w, self.next().span))
+            }
+            _ => self.err(format!("{what} attendu, trouvé {}", self.describe())),
+        }
+    }
+
+    fn program(&mut self) -> Result<Program> {
+        let mut stmts = Vec::new();
+        self.skip_separators();
+        while *self.kind() != TokenKind::Eof {
+            stmts.push(self.stmt()?);
+            self.end_of_stmt()?;
+            self.skip_separators();
+        }
+        Ok(Program { stmts })
+    }
+
+    fn end_of_stmt(&mut self) -> Result<()> {
+        match self.kind() {
+            TokenKind::Newline | TokenKind::Semi | TokenKind::Eof | TokenKind::RBrace => Ok(()),
+            _ => self.err(format!("fin d'instruction attendue, trouvé {}", self.describe())),
+        }
+    }
+
+    fn block(&mut self) -> Result<Block> {
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let mut stmts = Vec::new();
+        self.skip_separators();
+        while *self.kind() != TokenKind::RBrace {
+            if *self.kind() == TokenKind::Eof {
+                return self.err("`}` manquant pour fermer le bloc");
+            }
+            stmts.push(self.stmt()?);
+            self.end_of_stmt()?;
+            self.skip_separators();
+        }
+        self.next();
+        Ok(stmts)
+    }
+
+    fn stmt(&mut self) -> Result<Stmt> {
+        let start = self.peek().span;
+        if self.is_word("let") {
+            self.next();
+            let mutable = self.is_word("mut");
+            if mutable {
+                self.next();
+            }
+            let (name, _) = self.ident("nom de variable")?;
+            if !self.is_word("=") {
+                return self.err("`=` attendu après le nom de variable");
+            }
+            self.next();
+            let value = self.pipeline()?;
+            return Ok(Stmt::Let { name, mutable, span: start.to(value.span), value });
+        }
+        if self.is_word("if") {
+            return self.if_stmt();
+        }
+        if self.is_word("for") {
+            self.next();
+            let (var, _) = self.ident("nom de variable de boucle")?;
+            if !self.is_word("in") {
+                return self.err("`in` attendu dans `for x in …`");
+            }
+            self.next();
+            let iter = self.expr()?;
+            let body = self.block()?;
+            return Ok(Stmt::For { var, iter, body, span: start.to(Span::new(self.prev_end(), self.prev_end())) });
+        }
+        // réassignation : `nom = valeur`
+        if let TokenKind::Word(w) = self.kind().clone() {
+            if matches!(&self.tokens[self.pos + 1].kind, TokenKind::Word(eq) if eq == "=") && is_command_word(&w) {
+                self.next();
+                self.next();
+                let value = self.pipeline()?;
+                return Ok(Stmt::Assign { name: w, span: start.to(value.span), value });
+            }
+        }
+        Ok(Stmt::Pipeline(self.pipeline()?))
+    }
+
+    fn if_stmt(&mut self) -> Result<Stmt> {
+        let start = self.next().span; // `if`
+        let cond = self.expr()?;
+        let then = self.block()?;
+        let otherwise = if matches!(self.peek_past_newlines(), TokenKind::Word(w) if w == "else") {
+            self.skip_newlines();
+            self.next();
+            if self.is_word("if") {
+                Some(vec![self.if_stmt()?])
+            } else {
+                Some(self.block()?)
+            }
+        } else {
+            None
+        };
+        Ok(Stmt::If { cond, then, otherwise, span: start.to(Span::new(self.prev_end(), self.prev_end())) })
+    }
+
+    fn pipeline(&mut self) -> Result<Pipeline> {
+        let start = self.peek().span;
+        let mut elements = vec![self.element()?];
+        while *self.peek_past_newlines() == TokenKind::Pipe {
+            self.skip_newlines();
+            self.next();
+            self.skip_newlines();
+            elements.push(self.element()?);
+        }
+        Ok(Pipeline { elements, span: start.to(Span::new(self.prev_end(), self.prev_end())) })
+    }
+
+    fn element(&mut self) -> Result<Element> {
+        let tok = self.peek().clone();
+        match &tok.kind {
+            TokenKind::Word(w) if w == "where" => {
+                self.next();
+                let saved = self.in_where;
+                self.in_where = true;
+                let cond = self.expr();
+                self.in_where = saved;
+                let cond = cond?;
+                Ok(Element::Where { span: tok.span.to(cond.span), cond })
+            }
+            TokenKind::Word(w) if w.starts_with('^') && w.len() > 1 => {
+                self.next();
+                self.command(w[1..].to_string(), true, tok.span)
+            }
+            TokenKind::Word(w) if is_command_word(w) => {
+                self.next();
+                self.command(w.clone(), false, tok.span)
+            }
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Pipe => {
+                self.err(format!("commande ou valeur attendue, trouvé {}", self.describe()))
+            }
+            _ => Ok(Element::Expr(self.expr()?)),
+        }
+    }
+
+    fn command(&mut self, name: String, external: bool, start: Span) -> Result<Element> {
+        let mut args = Vec::new();
+        loop {
+            let tok = self.peek().clone();
+            match &tok.kind {
+                TokenKind::Pipe
+                | TokenKind::Newline
+                | TokenKind::Semi
+                | TokenKind::RBrace
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::Eof => break,
+                TokenKind::Comma => {
+                    return self.err("`,` inattendue dans les arguments : mettez le texte entre guillemets")
+                }
+                TokenKind::Word(w) if w.starts_with("--") && w.len() > 2 => {
+                    self.next();
+                    args.push(Arg::Flag { name: w[2..].to_string(), span: tok.span });
+                }
+                TokenKind::Word(w) => {
+                    self.next();
+                    args.push(Arg::Positional(Expr::new(ExprKind::Literal(classify_word(w)), tok.span)));
+                }
+                _ => args.push(Arg::Positional(self.postfix_atom()?)),
+            }
+        }
+        let end = self.prev_end();
+        Ok(Element::Command(Command { name, external, args, span: start.to(Span::new(end, end)) }))
+    }
+
+    // ---- expressions (Pratt) ----
+
+    pub fn expr(&mut self) -> Result<Expr> {
+        self.expr_bp(0)
+    }
+
+    fn expr_bp(&mut self, min: u8) -> Result<Expr> {
+        let mut lhs = self.unary()?;
+        while let TokenKind::Word(w) = self.kind() {
+            let Some((op, prec)) = binop(w) else { break };
+            if prec <= min {
+                break;
+            }
+            self.next();
+            self.skip_newlines();
+            let rhs = self.expr_bp(prec)?;
+            let span = lhs.span.to(rhs.span);
+            lhs = Expr::new(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span);
+        }
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> Result<Expr> {
+        let tok = self.peek().clone();
+        let op = match &tok.kind {
+            TokenKind::Word(w) if w == "not" => UnOp::Not,
+            TokenKind::Word(w) if w == "-" => UnOp::Neg,
+            _ => return self.postfix_atom(),
+        };
+        self.next();
+        let inner = self.expr_bp(5)?;
+        let span = tok.span.to(inner.span);
+        Ok(Expr::new(ExprKind::Unary(op, Box::new(inner)), span))
+    }
+
+    fn postfix_atom(&mut self) -> Result<Expr> {
+        let mut e = self.atom()?;
+        // `(expr).champ` : un mot `.champ` collé à l'expression
+        while let TokenKind::Word(w) = self.kind().clone() {
+            if !(w.starts_with('.') && self.peek().span.start == e.span.end && w.len() > 1) {
+                break;
+            }
+            let span = self.next().span;
+            for field in w[1..].split('.') {
+                if field.is_empty() {
+                    return Err(VxsError::at(ErrorKind::Syntax, "nom de champ vide", span));
+                }
+                let full = e.span.to(span);
+                e = Expr::new(ExprKind::Access(Box::new(e), field.to_string()), full);
+            }
+        }
+        Ok(e)
+    }
+
+    fn atom(&mut self) -> Result<Expr> {
+        let tok = self.peek().clone();
+        let span = tok.span;
+        match tok.kind {
+            TokenKind::Word(w) => {
+                if w == "null" {
+                    self.next();
+                    return Ok(Expr::new(ExprKind::Literal(Literal::Nothing), span));
+                }
+                let lit = classify_word(&w);
+                if let Literal::String(s) = &lit {
+                    if self.in_where && s.chars().all(|c| c.is_alphanumeric() || c == '_') && !KEYWORDS.contains(&s.as_str()) {
+                        self.next();
+                        return Ok(Expr::new(ExprKind::Field(s.clone()), span));
+                    }
+                    return self.err(format!(
+                        "mot nu `{w}` inattendu dans une expression : écrivez \"{w}\" pour du texte ou ${w} pour une variable"
+                    ));
+                }
+                self.next();
+                Ok(Expr::new(ExprKind::Literal(lit), span))
+            }
+            TokenKind::Str(parts) => {
+                self.next();
+                match parts.as_slice() {
+                    [StrPart::Lit(s)] => Ok(Expr::new(ExprKind::Literal(Literal::String(s.clone())), span)),
+                    _ => Ok(Expr::new(ExprKind::Interp(parts), span)),
+                }
+            }
+            TokenKind::Var { name, path } => {
+                self.next();
+                let mut e = Expr::new(ExprKind::Var(name), span);
+                for f in path {
+                    e = Expr::new(ExprKind::Access(Box::new(e), f), span);
+                }
+                Ok(e)
+            }
+            TokenKind::LParen => {
+                self.next();
+                self.skip_newlines();
+                let saved = self.in_where;
+                self.in_where = false;
+                let p = self.pipeline();
+                self.in_where = saved;
+                let p = p?;
+                self.skip_newlines();
+                let end = self.expect(TokenKind::RParen, "`)`")?;
+                Ok(Expr::new(ExprKind::Sub(Box::new(p)), span.to(end)))
+            }
+            TokenKind::LBracket => {
+                self.next();
+                let mut items = Vec::new();
+                loop {
+                    self.skip_newlines();
+                    if *self.kind() == TokenKind::RBracket {
+                        break;
+                    }
+                    items.push(self.expr()?);
+                    self.skip_newlines();
+                    if *self.kind() == TokenKind::Comma {
+                        self.next();
+                    } else if *self.kind() != TokenKind::RBracket {
+                        return self.err(format!("`,` ou `]` attendu, trouvé {}", self.describe()));
+                    }
+                }
+                let end = self.next().span;
+                Ok(Expr::new(ExprKind::List(items), span.to(end)))
+            }
+            TokenKind::LBrace => {
+                self.next();
+                let mut fields = Vec::new();
+                loop {
+                    self.skip_newlines();
+                    if *self.kind() == TokenKind::RBrace {
+                        break;
+                    }
+                    let key = match self.kind().clone() {
+                        TokenKind::Word(w) => {
+                            self.next();
+                            if let Some(k) = w.strip_suffix(':') {
+                                k.to_string()
+                            } else {
+                                if !self.is_word(":") {
+                                    return self.err("`:` attendu après la clé");
+                                }
+                                self.next();
+                                w
+                            }
+                        }
+                        TokenKind::Str(p) => {
+                            let [StrPart::Lit(s)] = p.as_slice() else {
+                                return self.err("une clé ne peut pas être interpolée");
+                            };
+                            let s = s.clone();
+                            self.next();
+                            if !self.is_word(":") {
+                                return self.err("`:` attendu après la clé");
+                            }
+                            self.next();
+                            s
+                        }
+                        _ => return self.err(format!("clé attendue, trouvé {}", self.describe())),
+                    };
+                    let value = self.expr()?;
+                    fields.push((key, value));
+                    self.skip_newlines();
+                    if *self.kind() == TokenKind::Comma {
+                        self.next();
+                    } else if *self.kind() != TokenKind::RBrace {
+                        return self.err(format!("`,` ou `}}` attendu, trouvé {}", self.describe()));
+                    }
+                }
+                let end = self.next().span;
+                Ok(Expr::new(ExprKind::Record(fields), span.to(end)))
+            }
+            _ => self.err(format!("valeur attendue, trouvé {}", self.describe())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(src: &str) -> Stmt {
+        let mut p = parse(src).unwrap();
+        assert_eq!(p.stmts.len(), 1, "{src}");
+        p.stmts.remove(0)
+    }
+    fn lit(e: &Expr) -> &Literal {
+        match &e.kind {
+            ExprKind::Literal(l) => l,
+            k => panic!("pas un littéral : {k:?}"),
+        }
+    }
+
+    #[test]
+    fn classify() {
+        assert_eq!(classify_word("42"), Literal::Int(42));
+        assert_eq!(classify_word("-3"), Literal::Int(-3));
+        assert_eq!(classify_word("1.5"), Literal::Float(1.5));
+        assert_eq!(classify_word("10kb"), Literal::Size(10_000));
+        assert_eq!(classify_word("1kib"), Literal::Size(1024));
+        assert_eq!(classify_word("~/docs"), Literal::Path("~/docs".into()));
+        assert_eq!(classify_word("-la"), Literal::String("-la".into()));
+        assert_eq!(classify_word("v1.2"), Literal::String("v1.2".into()));
+    }
+
+    #[test]
+    fn command_with_typed_args() {
+        let Stmt::Pipeline(p) = one("ls -la ~/docs --all") else { panic!() };
+        let Element::Command(c) = &p.elements[0] else { panic!() };
+        assert_eq!(c.name, "ls");
+        assert_eq!(c.args.len(), 3);
+        let Arg::Positional(a) = &c.args[1] else { panic!() };
+        assert_eq!(lit(a), &Literal::Path("~/docs".into()));
+        assert!(matches!(&c.args[2], Arg::Flag { name, .. } if name == "all"));
+    }
+
+    #[test]
+    fn let_with_value_and_command() {
+        let Stmt::Let { name, mutable, value, .. } = one("let mut x = 42") else { panic!() };
+        assert_eq!((name.as_str(), mutable), ("x", true));
+        assert!(matches!(value.elements[0], Element::Expr(_)));
+        let Stmt::Let { value, .. } = one("let b = git branch") else { panic!() };
+        assert!(matches!(&value.elements[0], Element::Command(c) if c.name == "git"));
+    }
+
+    #[test]
+    fn assignment() {
+        assert!(matches!(one("x = $x + 1"), Stmt::Assign { name, .. } if name == "x"));
+    }
+
+    #[test]
+    fn multiline_pipeline_with_where() {
+        let Stmt::Pipeline(p) = one("ls ~/d\n  | where size > 1mb and name != \"a\"\n  | sort size") else { panic!() };
+        assert_eq!(p.elements.len(), 3);
+        let Element::Where { cond, .. } = &p.elements[1] else { panic!() };
+        let ExprKind::Binary(BinOp::And, l, _) = &cond.kind else { panic!("{cond:?}") };
+        let ExprKind::Binary(BinOp::Gt, f, s) = &l.kind else { panic!() };
+        assert_eq!(f.kind, ExprKind::Field("size".into()));
+        assert_eq!(lit(s), &Literal::Size(1_000_000));
+    }
+
+    #[test]
+    fn precedence() {
+        let Stmt::Pipeline(p) = one("1 + 2 * 3") else { panic!() };
+        let Element::Expr(e) = &p.elements[0] else { panic!() };
+        let ExprKind::Binary(BinOp::Add, _, r) = &e.kind else { panic!() };
+        assert!(matches!(r.kind, ExprKind::Binary(BinOp::Mul, _, _)));
+    }
+
+    #[test]
+    fn if_else_if_and_for() {
+        let Stmt::If { otherwise, .. } = one("if $a > 1 { print a } else if $a == 1 {\n print b\n} else { print c }") else {
+            panic!()
+        };
+        assert!(matches!(otherwise.as_deref(), Some([Stmt::If { otherwise: Some(_), .. }])));
+        let Stmt::For { var, body, iter, .. } = one("for f in (ls ~/x) {\n print $f.name\n}") else { panic!() };
+        assert_eq!(var, "f");
+        assert_eq!(body.len(), 1);
+        assert!(matches!(iter.kind, ExprKind::Sub(_)));
+    }
+
+    #[test]
+    fn list_record_and_access() {
+        let Stmt::Pipeline(p) = one("{nom: \"a\", tags: [1, 2,\n 3]}") else { panic!() };
+        let Element::Expr(e) = &p.elements[0] else { panic!() };
+        let ExprKind::Record(f) = &e.kind else { panic!() };
+        assert_eq!(f[0].0, "nom");
+        assert!(matches!(&f[1].1.kind, ExprKind::List(l) if l.len() == 3));
+        let Stmt::Pipeline(p) = one("(ls).name") else { panic!() };
+        let Element::Expr(e) = &p.elements[0] else { panic!() };
+        assert!(matches!(&e.kind, ExprKind::Access(_, f) if f == "name"));
+    }
+
+    #[test]
+    fn external_forced() {
+        let Stmt::Pipeline(p) = one("^./build.sh fast") else { panic!() };
+        assert!(matches!(&p.elements[0], Element::Command(c) if c.external && c.name == "./build.sh"));
+    }
+
+    #[test]
+    fn semicolons_separate() {
+        assert_eq!(parse("let a = 1; print $a\n\n").unwrap().stmts.len(), 2);
+    }
+
+    #[test]
+    fn syntax_errors() {
+        for bad in ["let = 3", "if $x { print", "let x 3", "print a, b", "1 +", "[1 2]", "| ls", "for in x {}", "let y = 1 + bare", "let x = 1 bar"] {
+            let e = parse(bad).expect_err(bad);
+            assert_eq!(e.kind, ErrorKind::Syntax, "{bad}");
+            assert!(e.span.is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bare_word_only_allowed_in_where() {
+        assert!(parse("if size > 3 { }").is_err());
+        assert!(parse("ls | where size > 3").is_ok());
+    }
+}

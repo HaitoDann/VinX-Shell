@@ -1,0 +1,6 @@
+# Ce script échoue : il n'a pas déclaré le droit de lancer `curl`.
+needs: net.none
+
+print "avant"
+curl https://example.com
+print "jamais affiché"

@@ -1,0 +1,353 @@
+//! Commandes intégrées, écrites en Rust. Elles reçoivent et renvoient des
+//! valeurs typées. Celles qui touchent au système vérifient la permission
+//! correspondante avant d'agir.
+
+use crate::error::{ErrorKind, Result, Span, VxsError};
+use crate::interpreter::Interpreter;
+use crate::value::Value;
+use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
+
+/// Argument déjà évalué.
+#[derive(Debug, Clone)]
+pub enum BArg {
+    Val(Value, Span),
+    Flag(String, Span),
+}
+
+/// Arguments positionnels et drapeaux séparés.
+type Split = (Vec<(Value, Span)>, Vec<String>);
+
+pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
+
+pub const NAMES: &[&str] = &["print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe"];
+
+pub fn lookup(name: &str) -> Option<BuiltinFn> {
+    Some(match name {
+        "print" => print,
+        "ls" => ls,
+        "cd" => cd,
+        "pwd" => pwd,
+        "sort" => sort,
+        "select" => select,
+        "first" => first,
+        "length" => length,
+        "lines" => lines,
+        "trim" => trim,
+        "describe" => describe,
+        _ => return None,
+    })
+}
+
+fn err(msg: impl Into<String>) -> VxsError {
+    VxsError::new(ErrorKind::Type, msg)
+}
+
+/// Sépare valeurs positionnelles et drapeaux, et refuse les drapeaux inconnus.
+fn split(cmd: &str, args: Vec<BArg>, allowed: &[&str]) -> Result<Split> {
+    let (mut vals, mut flags) = (Vec::new(), Vec::new());
+    for a in args {
+        match a {
+            BArg::Val(v, s) => vals.push((v, s)),
+            BArg::Flag(f, _) if allowed.contains(&f.as_str()) => flags.push(f),
+            BArg::Flag(f, s) => {
+                return Err(VxsError::at(ErrorKind::Syntax, format!("`{cmd}` ne connaît pas l'option --{f}"), s))
+            }
+        }
+    }
+    Ok((vals, flags))
+}
+
+fn max_args(cmd: &str, vals: &[(Value, Span)], n: usize) -> Result<()> {
+    if vals.len() > n {
+        return Err(VxsError::at(ErrorKind::Syntax, format!("`{cmd}` accepte au plus {n} argument(s)"), vals[n].1));
+    }
+    Ok(())
+}
+
+fn to_path(it: &Interpreter, v: &Value, span: Span) -> Result<PathBuf> {
+    match v {
+        Value::Path(p) => Ok(p.clone()),
+        Value::String(s) => Ok(it.path_from(s)),
+        other => Err(VxsError::at(ErrorKind::Type, format!("chemin attendu, reçu {}", other.type_name()), span)),
+    }
+}
+
+/// `print a b …` : affiche ses arguments ; sans argument, affiche l'entrée.
+fn print(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("print", args, &[])?;
+    let text = if vals.is_empty() {
+        input.render()
+    } else {
+        vals.iter().map(|(v, _)| v.render()).collect::<Vec<_>>().join(" ")
+    };
+    it.emit(&text)?;
+    Ok(Value::Nothing)
+}
+
+/// `ls [chemin] [--all]` : liste de records {name, type, size, modified, path}.
+fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("ls", args, &["all"])?;
+    max_args("ls", &vals, 1)?;
+    let dir = match vals.first() {
+        Some((v, s)) => to_path(it, v, *s)?,
+        None => it.cwd.clone(),
+    };
+    it.policy.check_read(&dir)?;
+    let all = flags.iter().any(|f| f == "all");
+    let entries = std::fs::read_dir(&dir).map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display())))?;
+    let mut rows = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !all && name.starts_with('.') {
+            continue;
+        }
+        let meta = entry.path().symlink_metadata().map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+        let kind = if meta.is_dir() {
+            "dir"
+        } else if meta.file_type().is_symlink() {
+            "symlink"
+        } else {
+            "file"
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        rows.push(Value::Record(vec![
+            ("name".into(), Value::String(name)),
+            ("type".into(), Value::String(kind.into())),
+            ("size".into(), Value::Size(meta.len())),
+            ("modified".into(), Value::Int(modified)),
+            ("path".into(), Value::Path(entry.path())),
+        ]));
+    }
+    rows.sort_by(|a, b| a.get("name").unwrap().compare(&b.get("name").unwrap()).unwrap());
+    Ok(Value::List(rows))
+}
+
+fn cd(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("cd", args, &[])?;
+    max_args("cd", &vals, 1)?;
+    let target = match vals.first() {
+        Some((v, s)) => to_path(it, v, *s)?,
+        None => it.home.clone(),
+    };
+    it.policy.check_read(&target)?;
+    if !target.is_dir() {
+        return Err(VxsError::new(ErrorKind::Io, format!("{} n'est pas un dossier", target.display())));
+    }
+    it.cwd = target;
+    Ok(Value::Nothing)
+}
+
+fn pwd(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("pwd", args, &[])?;
+    max_args("pwd", &vals, 0)?;
+    Ok(Value::Path(it.cwd.clone()))
+}
+
+fn expect_list(cmd: &str, v: Value) -> Result<Vec<Value>> {
+    match v {
+        Value::List(l) => Ok(l),
+        other => Err(err(format!("`{cmd}` attend une liste en entrée, reçu {}", other.type_name()))),
+    }
+}
+
+fn field_name(cmd: &str, v: &Value, s: Span) -> Result<String> {
+    match v {
+        Value::String(f) => Ok(f.clone()),
+        other => Err(VxsError::at(ErrorKind::Type, format!("`{cmd}` attend un nom de champ, reçu {}", other.type_name()), s)),
+    }
+}
+
+/// `sort [champ] [--desc]`
+fn sort(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("sort", args, &["desc"])?;
+    max_args("sort", &vals, 1)?;
+    let mut items = expect_list("sort", input)?;
+    let field = vals.first().map(|(v, s)| field_name("sort", v, *s)).transpose()?;
+    let key = |v: &Value| -> Result<Value> {
+        match &field {
+            Some(f) => v.get(f),
+            None => Ok(v.clone()),
+        }
+    };
+    let mut keyed = items.drain(..).map(|v| Ok((key(&v)?, v))).collect::<Result<Vec<_>>>()?;
+    // vérifie que tout est comparable avant de trier
+    for w in keyed.windows(2) {
+        w[0].0.compare(&w[1].0)?;
+    }
+    keyed.sort_by(|a, b| a.0.compare(&b.0).unwrap());
+    if flags.iter().any(|f| f == "desc") {
+        keyed.reverse();
+    }
+    Ok(Value::List(keyed.into_iter().map(|(_, v)| v).collect()))
+}
+
+/// `select champ…` : garde seulement certains champs.
+fn select(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("select", args, &[])?;
+    let fields = vals.iter().map(|(v, s)| field_name("select", v, *s)).collect::<Result<Vec<_>>>()?;
+    let pick = |v: &Value| -> Result<Value> {
+        Ok(Value::Record(fields.iter().map(|f| Ok((f.clone(), v.get(f)?))).collect::<Result<_>>()?))
+    };
+    match input {
+        Value::List(items) => Ok(Value::List(items.iter().map(pick).collect::<Result<_>>()?)),
+        r @ Value::Record(_) => pick(&r),
+        other => Err(err(format!("`select` attend une liste ou un record, reçu {}", other.type_name()))),
+    }
+}
+
+/// `first [n]` : sans n, renvoie le premier élément ; avec n, une liste.
+fn first(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("first", args, &[])?;
+    max_args("first", &vals, 1)?;
+    let items = expect_list("first", input)?;
+    match vals.first() {
+        None => Ok(items.into_iter().next().unwrap_or(Value::Nothing)),
+        Some((Value::Int(n), _)) if *n >= 0 => Ok(Value::List(items.into_iter().take(*n as usize).collect())),
+        Some((v, s)) => Err(VxsError::at(ErrorKind::Type, format!("`first` attend un entier positif, reçu {}", v.type_name()), *s)),
+    }
+}
+
+fn length(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    split("length", args, &[])?;
+    match input {
+        Value::List(l) => Ok(Value::Int(l.len() as i64)),
+        Value::String(s) => Ok(Value::Int(s.chars().count() as i64)),
+        Value::Record(r) => Ok(Value::Int(r.len() as i64)),
+        other => Err(err(format!("`length` impossible sur {}", other.type_name()))),
+    }
+}
+
+/// `lines` : texte → liste de lignes (passage explicite texte → structuré).
+fn lines(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    split("lines", args, &[])?;
+    match input {
+        Value::String(s) => Ok(Value::List(s.lines().map(|l| Value::String(l.to_string())).collect())),
+        other => Err(err(format!("`lines` attend du texte, reçu {}", other.type_name()))),
+    }
+}
+
+fn trim(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    split("trim", args, &[])?;
+    match input {
+        Value::String(s) => Ok(Value::String(s.trim().to_string())),
+        Value::List(l) => Ok(Value::List(
+            l.into_iter()
+                .map(|v| match v {
+                    Value::String(s) => Ok(Value::String(s.trim().to_string())),
+                    o => Err(err(format!("`trim` attend du texte, reçu {}", o.type_name()))),
+                })
+                .collect::<Result<_>>()?,
+        )),
+        other => Err(err(format!("`trim` attend du texte, reçu {}", other.type_name()))),
+    }
+}
+
+/// `describe` : nom du type de l'entrée ou de l'argument.
+fn describe(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("describe", args, &[])?;
+    let v = vals.into_iter().next().map_or(input, |(v, _)| v);
+    Ok(Value::String(v.type_name().into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::permissions::Policy;
+
+    fn it() -> Interpreter {
+        let mut i = Interpreter::new(Policy::unrestricted());
+        i.out = Box::new(std::io::sink());
+        i
+    }
+    fn v(x: Value) -> BArg {
+        BArg::Val(x, Span::default())
+    }
+    fn s(x: &str) -> Value {
+        Value::String(x.into())
+    }
+    fn rec(n: &str, size: u64) -> Value {
+        Value::Record(vec![("name".into(), s(n)), ("size".into(), Value::Size(size))])
+    }
+
+    #[test]
+    fn every_name_is_registered() {
+        for n in NAMES {
+            assert!(lookup(n).is_some(), "{n}");
+        }
+        assert!(lookup("rm").is_none());
+    }
+
+    #[test]
+    fn sort_by_field_desc() {
+        let input = Value::List(vec![rec("a", 2), rec("b", 9), rec("c", 5)]);
+        let out = sort(&mut it(), input, vec![v(s("size")), BArg::Flag("desc".into(), Span::default())]).unwrap();
+        assert_eq!(out.get("name").unwrap(), Value::List(vec![s("b"), s("c"), s("a")]));
+    }
+
+    #[test]
+    fn sort_rejects_mixed_types_and_unknown_flags() {
+        assert!(sort(&mut it(), Value::List(vec![Value::Int(1), s("a")]), vec![]).is_err());
+        assert!(sort(&mut it(), Value::List(vec![]), vec![BArg::Flag("x".into(), Span::default())]).is_err());
+    }
+
+    #[test]
+    fn select_first_length() {
+        let input = Value::List(vec![rec("a", 1), rec("b", 2)]);
+        let sel = select(&mut it(), input.clone(), vec![v(s("name"))]).unwrap();
+        assert_eq!(sel, Value::List(vec![Value::Record(vec![("name".into(), s("a"))]), Value::Record(vec![("name".into(), s("b"))])]));
+        assert_eq!(first(&mut it(), input.clone(), vec![]).unwrap(), rec("a", 1));
+        assert_eq!(first(&mut it(), input.clone(), vec![v(Value::Int(5))]).unwrap(), input);
+        assert_eq!(length(&mut it(), input, vec![]).unwrap(), Value::Int(2));
+    }
+
+    #[test]
+    fn lines_and_trim() {
+        let l = lines(&mut it(), s(" a \nb"), vec![]).unwrap();
+        assert_eq!(trim(&mut it(), l, vec![]).unwrap(), Value::List(vec![s("a"), s("b")]));
+        assert!(lines(&mut it(), Value::Int(1), vec![]).is_err());
+    }
+
+    #[test]
+    fn ls_lists_typed_records() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("b.txt"), "12345").unwrap();
+        std::fs::write(d.path().join(".cache"), "").unwrap();
+        std::fs::create_dir(d.path().join("a")).unwrap();
+        let out = ls(&mut it(), Value::Nothing, vec![v(Value::Path(d.path().into()))]).unwrap();
+        assert_eq!(out.get("name").unwrap(), Value::List(vec![s("a"), s("b.txt")]));
+        assert_eq!(out.get("type").unwrap(), Value::List(vec![s("dir"), s("file")]));
+        let Value::List(rows) = &out else { panic!() };
+        assert_eq!(rows[1].get("size").unwrap(), Value::Size(5));
+        let all = ls(&mut it(), Value::Nothing, vec![v(Value::Path(d.path().into())), BArg::Flag("all".into(), Span::default())]).unwrap();
+        assert_eq!(length(&mut it(), all, vec![]).unwrap(), Value::Int(3));
+    }
+
+    #[test]
+    fn ls_checks_permission() {
+        let mut i = it();
+        i.policy = Policy::deny_all();
+        let e = ls(&mut i, Value::Nothing, vec![v(Value::Path("/".into()))]).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Permission);
+    }
+
+    #[test]
+    fn cd_and_pwd() {
+        let d = tempfile::tempdir().unwrap();
+        let mut i = it();
+        cd(&mut i, Value::Nothing, vec![v(Value::Path(d.path().into()))]).unwrap();
+        assert_eq!(pwd(&mut i, Value::Nothing, vec![]).unwrap(), Value::Path(d.path().into()));
+        assert!(cd(&mut i, Value::Nothing, vec![v(Value::Path(d.path().join("nope")))]).is_err());
+    }
+
+    #[test]
+    fn describe_types() {
+        assert_eq!(describe(&mut it(), Value::Size(1), vec![]).unwrap(), s("size"));
+        assert_eq!(describe(&mut it(), Value::Nothing, vec![v(Value::List(vec![]))]).unwrap(), s("list"));
+    }
+}

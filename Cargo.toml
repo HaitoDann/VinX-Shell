@@ -1,0 +1,16 @@
+[package]
+name = "vxs"
+version = "0.1.0"
+edition = "2021"
+description = "VXS (VinX Shell) : un shell sécurisé à valeurs typées"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "vxs"
+path = "src/main.rs"
+
+[dependencies]
+rustyline = "14.0.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,0 +1,269 @@
+//! Valeurs typées de VXS. Une valeur n'est jamais redécoupée : convertie
+//! en argument de programme externe, elle donne exactement un argument.
+
+use crate::error::{ErrorKind, Result, VxsError};
+use std::cmp::Ordering;
+use std::fmt;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Nothing,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    /// Taille en octets.
+    Size(u64),
+    String(String),
+    Path(PathBuf),
+    List(Vec<Value>),
+    /// Champs ordonnés.
+    Record(Vec<(String, Value)>),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Nothing => "nothing",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Size(_) => "size",
+            Value::String(_) => "string",
+            Value::Path(_) => "path",
+            Value::List(_) => "list",
+            Value::Record(_) => "record",
+        }
+    }
+
+    pub fn get(&self, field: &str) -> Result<Value> {
+        match self {
+            Value::Record(fields) => fields
+                .iter()
+                .find(|(k, _)| k == field)
+                .map(|(_, v)| v.clone())
+                .ok_or_else(|| {
+                    let known: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                    VxsError::new(ErrorKind::Name, format!("champ `{field}` absent (champs : {})", known.join(", ")))
+                }),
+            Value::List(items) => Ok(Value::List(items.iter().map(|v| v.get(field)).collect::<Result<_>>()?)),
+            other => Err(VxsError::new(
+                ErrorKind::Type,
+                format!("impossible de lire le champ `{field}` d'une valeur de type {}", other.type_name()),
+            )),
+        }
+    }
+
+    /// Conversion en argument de programme externe : exactement un argument.
+    pub fn to_arg(&self) -> Result<String> {
+        match self {
+            Value::String(s) => Ok(s.clone()),
+            Value::Path(p) => Ok(p.to_string_lossy().into_owned()),
+            Value::Int(i) => Ok(i.to_string()),
+            Value::Float(f) => Ok(f.to_string()),
+            Value::Size(b) => Ok(b.to_string()),
+            Value::Bool(b) => Ok(b.to_string()),
+            other => Err(VxsError::new(
+                ErrorKind::Type,
+                format!("une valeur de type {} ne peut pas être passée à un programme externe ; convertissez-la explicitement", other.type_name()),
+            )),
+        }
+    }
+
+    /// Texte envoyé sur l'entrée standard d'un programme externe.
+    pub fn to_stdin(&self) -> Result<String> {
+        match self {
+            Value::Nothing => Ok(String::new()),
+            Value::List(items) => {
+                let mut s = String::new();
+                for i in items {
+                    s.push_str(&i.to_arg()?);
+                    s.push('\n');
+                }
+                Ok(s)
+            }
+            v => v.to_arg(),
+        }
+    }
+
+    /// Comparaison d'ordre (`<`, `>`, `sort`) : seulement entre types compatibles.
+    pub fn compare(&self, other: &Value) -> Result<Ordering> {
+        use Value::*;
+        let ord = match (self, other) {
+            (Int(a), Int(b)) => a.cmp(b),
+            (Size(a), Size(b)) => a.cmp(b),
+            (String(a), String(b)) => a.cmp(b),
+            (Path(a), Path(b)) => a.cmp(b),
+            (Bool(a), Bool(b)) => a.cmp(b),
+            (Int(a), Float(b)) => (*a as f64).partial_cmp(b).unwrap_or(Ordering::Equal),
+            (Float(a), Int(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(Ordering::Equal),
+            (Float(a), Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
+            _ => {
+                return Err(VxsError::new(
+                    ErrorKind::Type,
+                    format!("impossible de comparer {} et {}", self.type_name(), other.type_name()),
+                ))
+            }
+        };
+        Ok(ord)
+    }
+
+    /// Égalité : toujours définie ; les nombres int/float se comparent entre eux.
+    pub fn equals(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => (*a as f64) == *b,
+            _ => self == other,
+        }
+    }
+
+    /// Rendu pour l'affichage (tableaux pour les listes de records).
+    pub fn render(&self) -> String {
+        match self {
+            Value::List(items) if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Record(_))) => {
+                render_table(items)
+            }
+            Value::List(items) => items.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+            Value::Record(fields) => {
+                let w = fields.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
+                fields.iter().map(|(k, v)| format!("{k:<w$} : {v}")).collect::<Vec<_>>().join("\n")
+            }
+            v => v.to_string(),
+        }
+    }
+}
+
+pub fn human_size(b: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
+    let mut v = b as f64;
+    let mut u = 0;
+    while v >= 1000.0 && u < UNITS.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    if u == 0 { format!("{b} B") } else { format!("{v:.1} {}", UNITS[u]) }
+}
+
+fn render_table(rows: &[Value]) -> String {
+    let mut cols: Vec<String> = Vec::new();
+    for r in rows {
+        if let Value::Record(f) = r {
+            for (k, _) in f {
+                if !cols.contains(k) {
+                    cols.push(k.clone());
+                }
+            }
+        }
+    }
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| cols.iter().map(|c| r.get(c).map(|v| v.to_string()).unwrap_or_default()).collect())
+        .collect();
+    let widths: Vec<usize> = cols
+        .iter()
+        .enumerate()
+        .map(|(i, c)| cells.iter().map(|row| row[i].chars().count()).chain([c.chars().count()]).max().unwrap_or(0))
+        .collect();
+    let line = |vals: &[String]| {
+        vals.iter().zip(&widths).map(|(v, w)| format!("{v:<w$}")).collect::<Vec<_>>().join("  ").trim_end().to_string()
+    };
+    let mut out = vec![line(&cols), widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("  ")];
+    out.extend(cells.iter().map(|r| line(r)));
+    out.join("\n")
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Nothing => write!(f, ""),
+            Value::Bool(b) => write!(f, "{b}"),
+            Value::Int(i) => write!(f, "{i}"),
+            Value::Float(x) => write!(f, "{x}"),
+            Value::Size(b) => write!(f, "{}", human_size(*b)),
+            Value::String(s) => write!(f, "{s}"),
+            Value::Path(p) => write!(f, "{}", p.display()),
+            Value::List(items) => {
+                write!(f, "[")?;
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", v.debug_repr())?;
+                }
+                write!(f, "]")
+            }
+            Value::Record(fields) => {
+                write!(f, "{{")?;
+                for (i, (k, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{k}: {}", v.debug_repr())?;
+                }
+                write!(f, "}}")
+            }
+        }
+    }
+}
+
+impl Value {
+    /// Représentation dans une liste ou un record : les chaînes gardent leurs guillemets.
+    fn debug_repr(&self) -> String {
+        match self {
+            Value::String(s) => format!("{s:?}"),
+            Value::Nothing => "null".into(),
+            v => v.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(pairs: &[(&str, Value)]) -> Value {
+        Value::Record(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+    }
+
+    #[test]
+    fn to_arg_is_single_argument() {
+        assert_eq!(Value::String("a b; rm -rf /".into()).to_arg().unwrap(), "a b; rm -rf /");
+        assert_eq!(Value::Size(2048).to_arg().unwrap(), "2048");
+        assert!(Value::List(vec![]).to_arg().is_err());
+        assert!(rec(&[]).to_arg().is_err());
+    }
+
+    #[test]
+    fn field_access() {
+        let r = rec(&[("name", Value::String("a".into())), ("size", Value::Size(3))]);
+        assert_eq!(r.get("size").unwrap(), Value::Size(3));
+        assert_eq!(r.get("nope").unwrap_err().kind, ErrorKind::Name);
+        let l = Value::List(vec![r.clone(), r]);
+        assert_eq!(l.get("size").unwrap(), Value::List(vec![Value::Size(3), Value::Size(3)]));
+        assert_eq!(Value::Int(1).get("x").unwrap_err().kind, ErrorKind::Type);
+    }
+
+    #[test]
+    fn compare_and_equality() {
+        assert_eq!(Value::Size(1).compare(&Value::Size(2)).unwrap(), Ordering::Less);
+        assert_eq!(Value::Int(2).compare(&Value::Float(1.5)).unwrap(), Ordering::Greater);
+        assert!(Value::Size(1).compare(&Value::String("a".into())).is_err());
+        assert!(Value::Int(1).equals(&Value::Float(1.0)));
+        assert!(!Value::Int(1).equals(&Value::String("1".into())));
+    }
+
+    #[test]
+    fn display() {
+        assert_eq!(human_size(1_500_000), "1.5 MB");
+        assert_eq!(human_size(12), "12 B");
+        let l = Value::List(vec![Value::String("a".into()), Value::Int(1), Value::Nothing]);
+        assert_eq!(l.to_string(), "[\"a\", 1, null]");
+        let t = Value::List(vec![rec(&[("n", Value::String("x".into())), ("s", Value::Size(5))])]).render();
+        assert_eq!(t, "n  s\n─  ───\nx  5 B");
+    }
+
+    #[test]
+    fn stdin_of_list_is_lines() {
+        let l = Value::List(vec![Value::String("a".into()), Value::Int(2)]);
+        assert_eq!(l.to_stdin().unwrap(), "a\n2\n");
+    }
+}

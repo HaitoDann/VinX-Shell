@@ -1,0 +1,11 @@
+# if / for, et un nom de fichier piégé qui reste un simple texte
+needs: proc.exec [printf]
+
+let fichiers = ["rapport final.txt", "a; rm -rf ~", "notes.md"]
+for f in $fichiers {
+    if $f == "notes.md" {
+        print "ignoré : {f}"
+    } else {
+        printf "argument reçu : [%s]\n" $f
+    }
+}

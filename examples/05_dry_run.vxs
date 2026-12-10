@@ -1,0 +1,6 @@
+# À lancer avec : vxs --dry-run examples/05_dry_run.vxs
+needs: fs.read ., proc.exec [gzip]
+
+for f in (ls . | where size > 5kb) {
+    gzip $f.path
+}

@@ -1,0 +1,19 @@
+//! VXS (VinX Shell) : un shell sécurisé à valeurs typées.
+//!
+//! Chaîne de traitement : `lexer` → `parser` → `ast` → `interpreter`,
+//! avec `builtins` (commandes intégrées), `permissions` (`needs:`) et
+//! `highlight` (coloration syntaxique du REPL).
+
+pub mod ast;
+pub mod builtins;
+pub mod error;
+pub mod highlight;
+pub mod interpreter;
+pub mod lexer;
+pub mod parser;
+pub mod permissions;
+pub mod value;
+
+pub use error::{ErrorKind, Result, VxsError};
+pub use interpreter::{Interpreter, Mode};
+pub use value::Value;

@@ -1,0 +1,4 @@
+# Pipeline de données structurées
+needs: fs.read .
+
+ls . | where size > 1kb | sort size --desc | select name size
