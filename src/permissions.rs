@@ -41,6 +41,9 @@ impl Policy {
     pub fn from_caps(caps: Vec<Capability>) -> Self {
         Policy { unrestricted: false, caps }
     }
+    pub fn is_unrestricted(&self) -> bool {
+        self.unrestricted
+    }
     pub fn capabilities(&self) -> &[Capability] {
         &self.caps
     }

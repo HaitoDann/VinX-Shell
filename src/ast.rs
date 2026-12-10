@@ -17,7 +17,27 @@ pub enum Stmt {
     Assign { name: String, value: Pipeline, span: Span },
     If { cond: Expr, then: Block, otherwise: Option<Block>, span: Span },
     For { var: String, iter: Expr, body: Block, span: Span },
+    /// `try { … } catch err { … }` (le `catch` est facultatif).
+    Try { body: Block, catch_var: Option<String>, handler: Option<Block>, span: Span },
+    /// `def nom [a, b: int] { … }`
+    Def(std::rc::Rc<FnDef>),
+    Return { value: Option<Pipeline>, span: Span },
     Pipeline(Pipeline),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: String,
+    /// Type attendu (`int`, `string`, `path`…) ; `None` = tout type.
+    pub ty: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnDef {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: Block,
+    pub span: Span,
 }
 
 pub type Block = Vec<Stmt>;
@@ -25,6 +45,8 @@ pub type Block = Vec<Stmt>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pipeline {
     pub elements: Vec<Element>,
+    /// `… ?` en fin de pipeline : une erreur donne `null` au lieu d'arrêter.
+    pub optional: bool,
     pub span: Span,
 }
 
@@ -69,6 +91,8 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    /// `a ?? b` : `b` si `a` est `null` ou en erreur.
+    Coalesce,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +127,8 @@ pub enum ExprKind {
     Binary(BinOp, Box<Expr>, Box<Expr>),
     /// `( pipeline )`
     Sub(Box<Pipeline>),
+    /// `expr ?` : `null` en cas d'erreur.
+    Try(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

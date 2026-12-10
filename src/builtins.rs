@@ -20,7 +20,10 @@ type Split = (Vec<(Value, Span)>, Vec<String>);
 
 pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
 
-pub const NAMES: &[&str] = &["print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe"];
+pub const NAMES: &[&str] = &[
+    "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe", "mkdir", "rm", "cp", "mv",
+    "save", "open", "from", "to", "error", "exit", "sandbox",
+];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
     Some(match name {
@@ -35,6 +38,17 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "lines" => lines,
         "trim" => trim,
         "describe" => describe,
+        "mkdir" => crate::fsops::mkdir,
+        "rm" => crate::fsops::rm,
+        "cp" => crate::fsops::cp,
+        "mv" => crate::fsops::mv,
+        "save" => crate::fsops::save,
+        "open" => crate::fsops::open,
+        "from" => from,
+        "to" => to,
+        "error" => error,
+        "exit" => exit,
+        "sandbox" => sandbox,
         _ => return None,
     })
 }
@@ -44,7 +58,7 @@ fn err(msg: impl Into<String>) -> VxsError {
 }
 
 /// Sépare valeurs positionnelles et drapeaux, et refuse les drapeaux inconnus.
-fn split(cmd: &str, args: Vec<BArg>, allowed: &[&str]) -> Result<Split> {
+pub(crate) fn split(cmd: &str, args: Vec<BArg>, allowed: &[&str]) -> Result<Split> {
     let (mut vals, mut flags) = (Vec::new(), Vec::new());
     for a in args {
         match a {
@@ -58,14 +72,14 @@ fn split(cmd: &str, args: Vec<BArg>, allowed: &[&str]) -> Result<Split> {
     Ok((vals, flags))
 }
 
-fn max_args(cmd: &str, vals: &[(Value, Span)], n: usize) -> Result<()> {
+pub(crate) fn max_args(cmd: &str, vals: &[(Value, Span)], n: usize) -> Result<()> {
     if vals.len() > n {
         return Err(VxsError::at(ErrorKind::Syntax, format!("`{cmd}` accepte au plus {n} argument(s)"), vals[n].1));
     }
     Ok(())
 }
 
-fn to_path(it: &Interpreter, v: &Value, span: Span) -> Result<PathBuf> {
+pub(crate) fn to_path(it: &Interpreter, v: &Value, span: Span) -> Result<PathBuf> {
     match v {
         Value::Path(p) => Ok(p.clone()),
         Value::String(s) => Ok(it.path_from(s)),
@@ -93,7 +107,7 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
         Some((v, s)) => to_path(it, v, *s)?,
         None => it.cwd.clone(),
     };
-    it.policy.check_read(&dir)?;
+    it.check_read(&dir)?;
     let all = flags.iter().any(|f| f == "all");
     let entries = std::fs::read_dir(&dir).map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display())))?;
     let mut rows = Vec::new();
@@ -135,7 +149,7 @@ fn cd(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
         Some((v, s)) => to_path(it, v, *s)?,
         None => it.home.clone(),
     };
-    it.policy.check_read(&target)?;
+    it.check_read(&target)?;
     if !target.is_dir() {
         return Err(VxsError::new(ErrorKind::Io, format!("{} n'est pas un dossier", target.display())));
     }
@@ -255,6 +269,58 @@ fn describe(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Valu
     Ok(Value::String(v.type_name().into()))
 }
 
+/// `from json` : texte → valeur.
+fn from(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("from", args, &[])?;
+    match vals.as_slice() {
+        [(Value::String(f), _)] if f == "json" => match input {
+            Value::String(s) => Value::from_json_str(&s),
+            other => Err(err(format!("`from json` attend du texte, reçu {}", other.type_name()))),
+        },
+        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : from json")),
+    }
+}
+
+/// `to json` : valeur → texte JSON.
+fn to(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("to", args, &[])?;
+    match vals.as_slice() {
+        [(Value::String(f), _)] if f == "json" => Ok(Value::String(input.to_json_string())),
+        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : to json")),
+    }
+}
+
+/// `error "message"` : lève une erreur (attrapable par try).
+fn error(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("error", args, &[])?;
+    let msg = vals.iter().map(|(v, _)| v.to_string()).collect::<Vec<_>>().join(" ");
+    Err(VxsError::new(ErrorKind::User, if msg.is_empty() { "erreur".to_string() } else { msg }))
+}
+
+/// `exit [code]` : termine le script (ou le REPL).
+fn exit(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("exit", args, &[])?;
+    max_args("exit", &vals, 1)?;
+    let code = match vals.first() {
+        None => 0,
+        Some((Value::Int(c), _)) if (0..=255).contains(c) => *c as i32,
+        Some((v, s)) => return Err(VxsError::at(ErrorKind::Type, format!("`exit` attend un entier entre 0 et 255, reçu {v}"), *s)),
+    };
+    Err(VxsError::new(ErrorKind::Exit(code), format!("exit {code}")))
+}
+
+/// `sandbox` : état du confinement des programmes externes.
+fn sandbox(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    split("sandbox", args, &[])?;
+    let (fs, net, abi) = crate::sandbox::status();
+    Ok(Value::Record(vec![
+        ("enabled".into(), Value::Bool(it.sandbox && !it.policy.is_unrestricted())),
+        ("filesystem".into(), Value::Bool(fs)),
+        ("network".into(), Value::Bool(net)),
+        ("landlock_abi".into(), abi.map_or(Value::Nothing, |v| Value::Int(v as i64))),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,7 +346,7 @@ mod tests {
         for n in NAMES {
             assert!(lookup(n).is_some(), "{n}");
         }
-        assert!(lookup("rm").is_none());
+        assert!(lookup("curl").is_none());
     }
 
     #[test]

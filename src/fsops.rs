@@ -1,0 +1,191 @@
+//! Commandes intégrées qui touchent aux fichiers. Chacune :
+//! 1. vérifie la permission (`fs.read` / `fs.write`) ;
+//! 2. passe par `Interpreter::act`, donc respecte `--dry-run` et le journal.
+//!
+//! Par sécurité, rien n'est écrasé sans `--force`, `rm` refuse les
+//! dossiers sans `--recursive`, et `/` ou le dossier personnel ne peuvent
+//! pas être supprimés.
+
+use crate::builtins::{max_args, split, to_path, BArg};
+use crate::error::{ErrorKind, Result, VxsError};
+use crate::interpreter::Interpreter;
+use crate::permissions::resolve;
+use crate::value::Value;
+use std::path::{Path, PathBuf};
+
+fn io(path: &Path, e: std::io::Error) -> VxsError {
+    VxsError::new(ErrorKind::Io, format!("{} : {e}", path.display()))
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn paths(it: &Interpreter, cmd: &str, vals: &[(Value, crate::error::Span)]) -> Result<Vec<PathBuf>> {
+    if vals.is_empty() {
+        return Err(VxsError::new(ErrorKind::Syntax, format!("`{cmd}` attend au moins un chemin")));
+    }
+    vals.iter().map(|(v, sp)| to_path(it, v, *sp)).collect()
+}
+
+/// `mkdir chemin… [--parents]`
+pub fn mkdir(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("mkdir", args, &["parents"])?;
+    let parents = flags.iter().any(|f| f == "parents");
+    for p in paths(it, "mkdir", &vals)? {
+        it.check_write(&p)?;
+        it.act("mkdir", &[s(&p)], |_| {
+            let r = if parents { std::fs::create_dir_all(&p) } else { std::fs::create_dir(&p) };
+            r.map_err(|e| io(&p, e)).map(|_| Value::Nothing)
+        })?;
+    }
+    Ok(Value::Nothing)
+}
+
+/// `rm chemin… [--recursive]`
+pub fn rm(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("rm", args, &["recursive"])?;
+    let recursive = flags.iter().any(|f| f == "recursive");
+    for p in paths(it, "rm", &vals)? {
+        let real = resolve(&p);
+        if real.parent().is_none() || real == resolve(&it.home) {
+            return Err(VxsError::new(ErrorKind::Permission, format!("refusé : suppression de {} interdite", real.display())));
+        }
+        it.check_write(&p)?;
+        let meta = p.symlink_metadata().map_err(|e| io(&p, e))?;
+        if meta.is_dir() && !recursive {
+            return Err(VxsError::new(ErrorKind::Io, format!("{} est un dossier : ajoutez --recursive", p.display())));
+        }
+        it.act("rm", &[s(&p)], |_| {
+            let r = if meta.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            r.map_err(|e| io(&p, e)).map(|_| Value::Nothing)
+        })?;
+    }
+    Ok(Value::Nothing)
+}
+
+/// Destination finale : si `dst` est un dossier existant, `dst/nom`.
+fn target(src: &Path, dst: &Path) -> Result<PathBuf> {
+    if dst.is_dir() {
+        let name = src.file_name().ok_or_else(|| VxsError::new(ErrorKind::Io, format!("{} n'a pas de nom", src.display())))?;
+        Ok(dst.join(name))
+    } else {
+        Ok(dst.to_path_buf())
+    }
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = src.symlink_metadata()?;
+    if meta.is_dir() {
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::copy(src, dst).map(|_| ())
+        }
+    } else {
+        std::fs::copy(src, dst).map(|_| ())
+    }
+}
+
+fn src_dst(it: &mut Interpreter, cmd: &str, args: Vec<BArg>, extra: &[&str]) -> Result<(PathBuf, PathBuf, Vec<String>)> {
+    let mut allowed = vec!["force"];
+    allowed.extend_from_slice(extra);
+    let (vals, flags) = split(cmd, args, &allowed)?;
+    if vals.len() != 2 {
+        return Err(VxsError::new(ErrorKind::Syntax, format!("usage : {cmd} source destination")));
+    }
+    let src = to_path(it, &vals[0].0, vals[0].1)?;
+    let dst = to_path(it, &vals[1].0, vals[1].1)?;
+    let dst = target(&src, &dst)?;
+    if dst.symlink_metadata().is_ok() && !flags.iter().any(|f| f == "force") {
+        return Err(VxsError::new(ErrorKind::Io, format!("{} existe déjà : ajoutez --force pour l'écraser", dst.display())));
+    }
+    Ok((src, dst, flags))
+}
+
+/// `cp source destination [--recursive] [--force]`
+pub fn cp(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (src, dst, flags) = src_dst(it, "cp", args, &["recursive"])?;
+    it.check_read(&src)?;
+    it.check_write(&dst)?;
+    let meta = src.symlink_metadata().map_err(|e| io(&src, e))?;
+    if meta.is_dir() && !flags.iter().any(|f| f == "recursive") {
+        return Err(VxsError::new(ErrorKind::Io, format!("{} est un dossier : ajoutez --recursive", src.display())));
+    }
+    it.act("cp", &[s(&src), s(&dst)], |_| {
+        if dst.is_dir() {
+            std::fs::remove_dir_all(&dst).map_err(|e| io(&dst, e))?;
+        }
+        copy_recursive(&src, &dst).map_err(|e| io(&src, e)).map(|_| Value::Nothing)
+    })
+}
+
+/// `mv source destination [--force]`
+pub fn mv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (src, dst, _) = src_dst(it, "mv", args, &[])?;
+    it.check_write(&src)?;
+    it.check_write(&dst)?;
+    src.symlink_metadata().map_err(|e| io(&src, e))?;
+    it.act("mv", &[s(&src), s(&dst)], |_| std::fs::rename(&src, &dst).map_err(|e| io(&src, e)).map(|_| Value::Nothing))
+}
+
+/// `… | save fichier [--append] [--force]` : le texte est écrit tel quel,
+/// les autres valeurs en JSON.
+pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("save", args, &["append", "force"])?;
+    max_args("save", &vals, 1)?;
+    let Some((v, sp)) = vals.first() else {
+        return Err(VxsError::new(ErrorKind::Syntax, "usage : … | save fichier"));
+    };
+    let p = to_path(it, v, *sp)?;
+    let append = flags.iter().any(|f| f == "append");
+    if p.exists() && !append && !flags.iter().any(|f| f == "force") {
+        return Err(VxsError::new(ErrorKind::Io, format!("{} existe déjà : ajoutez --force ou --append", p.display())));
+    }
+    it.check_write(&p)?;
+    let text = match input {
+        Value::String(t) => t,
+        Value::Nothing => String::new(),
+        other => other.to_json_string(),
+    };
+    let label = if append { "save --append" } else { "save" };
+    it.act(label, &[s(&p)], |_| {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .append(append)
+            .truncate(!append)
+            .open(&p)
+            .map_err(|e| io(&p, e))?;
+        f.write_all(text.as_bytes()).map_err(|e| io(&p, e))?;
+        Ok(Value::Nothing)
+    })
+}
+
+/// `open fichier [--raw]` : `.json` est décodé, le reste donne du texte.
+pub fn open(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("open", args, &["raw"])?;
+    max_args("open", &vals, 1)?;
+    let Some((v, sp)) = vals.first() else {
+        return Err(VxsError::new(ErrorKind::Syntax, "usage : open fichier"));
+    };
+    let p = to_path(it, v, *sp)?;
+    it.check_read(&p)?;
+    let bytes = std::fs::read(&p).map_err(|e| io(&p, e))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if !flags.iter().any(|f| f == "raw") && p.extension().is_some_and(|e| e == "json") {
+        return Value::from_json_str(&text).map_err(|e| VxsError { message: format!("{} : {}", p.display(), e.message), ..e });
+    }
+    Ok(Value::String(text))
+}

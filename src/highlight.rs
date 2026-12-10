@@ -47,7 +47,7 @@ impl Style {
     }
 }
 
-const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where", "exit"];
+const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where", "exit", "try", "catch", "def", "return"];
 const OPERATORS: &[&str] = &["=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "|"];
 
 /// Existence d'une commande, pour choisir la couleur.

@@ -7,12 +7,17 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 - **Valeurs typées** (`string`, `int`, `float`, `size`, `path`, `list`, `record`). Rien n'est jamais redécoupé : une variable vaut toujours **un seul** argument, et l'injection est impossible par construction.
 - **Toute erreur arrête le script**, y compris un programme externe qui renvoie un code non nul.
 - **Permissions déclarées** en tête de script avec `needs:`. Un script sans `needs:` n'a **aucun droit**.
-- **`--dry-run`** : les programmes externes sont affichés au lieu d'être lancés.
+- **Confinement par le noyau** (Landlock) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs:`.
+- **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
+- **Journal d'audit** automatique de chaque action et de chaque refus de permission.
 - **Pas de `sh -c`** : les programmes externes reçoivent un argv direct.
 
-## Utilisation
+## Installation et utilisation
+
+Il faut Rust 1.80 ou plus récent (https://rustup.rs).
 
 ```bash
+cargo install --path .                      # installe `vxs` dans ~/.cargo/bin
 cargo build --release
 ./target/release/vxs                        # REPL avec coloration syntaxique
 ./target/release/vxs examples/02_pipeline.vxs
@@ -31,6 +36,47 @@ cargo build --release
 
 Les opérateurs doivent être entourés d'espaces (`$x > 3`), ce qui lève toute ambiguïté avec les options comme `-la`.
 
+### Erreurs
+
+Toute erreur arrête le script, sauf si on la gère explicitement :
+
+```vxs
+let conf = open ./conf.json ?        # `?` : null au lieu d'une erreur
+let hote = $conf.host ?? "localhost" # `??` : valeur par défaut si null ou erreur
+try {
+    rm ./vieux --recursive
+} catch err {
+    print "échec ({err.kind}) : {err.message}"
+}
+error "message"                      # lève une erreur
+exit 2                               # termine (jamais attrapé par try)
+```
+
+### Fonctions
+
+```vxs
+def taille [dossier: path] {
+    let mut total = 0b
+    for f in (ls $dossier) { total = $total + $f.size }
+    $total                           # la dernière valeur est renvoyée
+}
+def gros [seuil: size] { $in | where size > $seuil }   # $in : entrée du pipeline
+
+let t = taille ~/docs
+ls ~/docs | gros 1mb
+```
+
+Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les variables de l'appelant. Types possibles : `any`, `bool`, `int`, `float`, `size`, `string`, `path`, `list`, `record`, `nothing`. `return` permet de sortir plus tôt.
+
+### Variables prédéfinies
+
+- `$env` : un record des variables d'environnement, par exemple `$env.HOME`.
+- `$args` : la liste des arguments passés au script.
+
+### Interpolation
+
+`"{x}"` et `"{x.champ}"` acceptent seulement des variables. Pour une expression, passez d'abord par `let`.
+
 ### Littéraux
 
 | Écriture | Type |
@@ -43,15 +89,59 @@ Les opérateurs doivent être entourés d'espaces (`$x > 3`), ce qui lève toute
 | `true`, `false`, `null` | bool, nothing |
 | `[1, 2]`, `{nom: "a", n: 1}` | list, record |
 
-### Builtins (étape 1)
+### Builtins
 
-`print`, `ls [--all]`, `cd`, `pwd`, `sort [champ] [--desc]`, `select champ…`, `first [n]`, `length`, `lines`, `trim`, `describe`, et `where <condition>`, dans laquelle les noms nus désignent les champs de la ligne.
+| Catégorie | Commandes |
+|---|---|
+| Données | `where <condition>` (les noms nus y désignent les champs), `sort [champ] [--desc]`, `select champ…`, `first [n]`, `length`, `lines`, `trim`, `describe`, `from json`, `to json` |
+| Fichiers (lecture) | `ls [chemin] [--all]`, `open fichier [--raw]` (un `.json` est décodé), `cd`, `pwd` |
+| Fichiers (écriture, journalisés) | `mkdir chemin… [--parents]`, `rm chemin… [--recursive]`, `cp src dst [--recursive] [--force]`, `mv src dst [--force]`, `… \| save fichier [--append] [--force]` |
+| Divers | `print`, `error`, `exit [code]`, `sandbox` (état du confinement) |
+
+Règles de sécurité : rien n'est écrasé sans `--force`, `rm` refuse un dossier sans `--recursive`, et `/` ou le dossier personnel ne peuvent jamais être supprimés.
 
 ### Programmes externes
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `|`), sinon elle s'affiche directement.
 - `| lines` transforme ce texte en liste.
 - Conversion des valeurs passées en argument : un `path` devient un chemin absolu, un `size` un nombre d'octets. Une liste ou un record provoque une erreur.
+
+## Permissions et confinement
+
+```
+needs: fs.read ~/docs, fs.write ~/backup, proc.exec [git, gzip], net.none
+```
+
+| Permission | Effet |
+|---|---|
+| `fs.read <chemin>` | lecture sous ce chemin |
+| `fs.write <chemin>` | lecture et écriture sous ce chemin |
+| `proc.exec [a, b]` | programmes externes autorisés (`*` = tous) |
+| `net.none` / `net.all` | réseau fermé (par défaut) ou ouvert pour les programmes externes |
+
+Dans un script, VXS vérifie lui-même ses commandes intégrées. Il confine en plus chaque programme externe avec **Landlock** :
+- Lecture et exécution autorisées dans les dossiers système (`/usr`, `/etc`, `/lib`…).
+- Lecture des chemins `fs.read`, écriture des chemins `fs.write`.
+- Connexions TCP bloquées sauf avec `net.all`.
+
+`print (sandbox)` montre ce que le noyau prend en charge. Sur un noyau sans Landlock, un avertissement s'affiche et seules les vérifications de VXS restent actives.
+
+Le REPL et `-c` ont tous les droits, mais tout y est journalisé.
+
+## Journal d'audit
+
+Le journal se trouve dans `$VXS_AUDIT_LOG`, sinon dans `~/.local/state/vxs/audit.log`. C'est un fichier JSON Lines, lisible par son seul propriétaire (mode 600). Il reçoit trois sortes d'entrées :
+- `start`, écrite avant chaque action. Si elle ne peut pas être écrite, l'action est annulée.
+- `end`, avec le résultat.
+- `denied`, pour chaque refus de permission.
+
+```bash
+tail ~/.local/state/vxs/audit.log
+```
+
+```vxs
+open ~/.local/state/vxs/audit.log | lines | first 3
+```
 
 ## Architecture
 
@@ -64,16 +154,21 @@ src/
   interpreter.rs  exécution tree-walking, appels externes, dry-run
   builtins.rs     commandes intégrées
   permissions.rs  needs:, canonisation des chemins, vérifications
+  sandbox.rs      confinement Landlock des programmes externes
+  audit.rs        journal d'audit JSON Lines
+  fsops.rs        builtins qui modifient des fichiers (mkdir, rm, cp…)
   highlight.rs    coloration syntaxique dynamique du REPL
   main.rs         CLI et REPL (rustyline)
 ```
 
-## Limites connues (prévues pour les étapes suivantes)
+## Limites connues
 
-- Un programme externe autorisé par `proc.exec` n'est pas confiné (réseau, fichiers). Prévu : Landlock et seccomp, puis l'OS.
-- La journalisation, `try/catch`, `?` et `??` ne sont pas encore implémentés.
+- Landlock ne filtre ni l'UDP (donc les requêtes DNS) ni les sockets Unix.
+- `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
+- En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
-- Les dates sont pour l'instant des entiers (secondes Unix, champ `modified`).
+- Les dates sont des entiers (secondes Unix, champ `modified`).
+- L'interpolation n'accepte que des variables.
 
 ## Licence
 

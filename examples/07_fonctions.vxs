@@ -1,0 +1,18 @@
+needs: fs.read .
+
+# Fonctions typées ; elles ne voient pas les variables de l'appelant
+def taille_totale [dossier: path] {
+    let mut total = 0b
+    for f in (ls $dossier) {
+        total = $total + $f.size
+    }
+    $total
+}
+
+def gros [seuil: size] {
+    $in | where size > $seuil | select name size
+}
+
+let total = taille_totale .
+print "total : {total}"
+ls . | gros 2kb

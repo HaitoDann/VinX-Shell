@@ -27,6 +27,12 @@ pub enum ErrorKind {
     Permission,
     Command,
     Io,
+    /// Erreur levée par le script avec `error "…"`.
+    User,
+    /// Contrôle de flux interne (`return`) : jamais attrapé par try/`?`.
+    Return,
+    /// `exit [code]` : jamais attrapé par try/`?`.
+    Exit(i32),
 }
 
 impl ErrorKind {
@@ -38,7 +44,15 @@ impl ErrorKind {
             ErrorKind::Permission => "permission",
             ErrorKind::Command => "commande",
             ErrorKind::Io => "e/s",
+            ErrorKind::User => "script",
+            ErrorKind::Return => "return",
+            ErrorKind::Exit(_) => "exit",
         }
+    }
+
+    /// Vrai pour `return` et `exit`, qui traversent try/catch et `?`.
+    pub fn is_control(self) -> bool {
+        matches!(self, ErrorKind::Return | ErrorKind::Exit(_))
     }
 }
 
@@ -47,16 +61,18 @@ pub struct VxsError {
     pub kind: ErrorKind,
     pub message: String,
     pub span: Option<Span>,
+    /// Valeur transportée par `return`.
+    pub payload: Option<Box<crate::value::Value>>,
 }
 
 pub type Result<T> = std::result::Result<T, VxsError>;
 
 impl VxsError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        VxsError { kind, message: message.into(), span: None }
+        VxsError { kind, message: message.into(), span: None, payload: None }
     }
     pub fn at(kind: ErrorKind, message: impl Into<String>, span: Span) -> Self {
-        VxsError { kind, message: message.into(), span: Some(span) }
+        VxsError { kind, message: message.into(), span: Some(span), payload: None }
     }
     /// Ajoute une position si l'erreur n'en a pas encore.
     pub fn with_span(mut self, span: Span) -> Self {

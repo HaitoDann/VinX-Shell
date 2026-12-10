@@ -1,30 +1,41 @@
 //! Interpréteur « tree-walking » : parcourt l'AST et agit.
 //!
-//! - Toute erreur remonte avec `?` et arrête le script.
+//! - Toute erreur remonte avec `?` et arrête le script, sauf `try`/`?`/`??`.
 //! - Les programmes externes sont lancés avec un argv direct
 //!   (`std::process::Command`), jamais via `sh -c`.
-//! - C'est le seul endroit qui touche au système : permissions et dry-run
-//!   y sont appliqués.
+//! - Toute action qui modifie le système passe par [`Interpreter::act`] :
+//!   c'est l'unique point où s'appliquent le dry-run et le journal.
 
 use crate::ast::*;
+use crate::audit::Audit;
 use crate::builtins::{self, BArg};
 use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::lexer::StrPart;
 use crate::parser;
 use crate::permissions::{self, Policy};
+use crate::sandbox;
 use crate::value::Value;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::rc::Rc;
 
 struct Var {
     value: Value,
     mutable: bool,
 }
 
+/// Profondeur maximale d'appels de fonctions (évite de faire exploser la pile).
+const MAX_DEPTH: usize = 200;
+
 pub struct Interpreter {
     scopes: Vec<HashMap<String, Var>>,
+    /// Variables fournies par l'hôte (`$env`, `$args`), en lecture seule et
+    /// visibles partout, y compris dans les fonctions.
+    globals: HashMap<String, Value>,
+    functions: HashMap<String, Rc<FnDef>>,
+    depth: usize,
     pub policy: Policy,
     pub dry_run: bool,
     pub cwd: PathBuf,
@@ -34,6 +45,10 @@ pub struct Interpreter {
     /// Si vrai, la sortie des programmes externes est toujours capturée
     /// puis écrite dans `out` (utile pour les tests).
     pub capture_external: bool,
+    /// Journal d'audit ; `None` le désactive (tests uniquement).
+    pub audit: Option<Audit>,
+    /// Confine les programmes externes avec Landlock selon `policy`.
+    pub sandbox: bool,
 }
 
 /// Mode d'exécution d'un source.
@@ -49,14 +64,20 @@ impl Interpreter {
     pub fn new(policy: Policy) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let env: Vec<(String, Value)> = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
         Interpreter {
             scopes: vec![HashMap::new()],
+            globals: HashMap::from([("env".to_string(), Value::Record(env))]),
+            functions: HashMap::new(),
+            depth: 0,
             policy,
             dry_run: false,
             cwd,
             home,
             out: Box::new(std::io::stdout()),
             capture_external: false,
+            audit: None,
+            sandbox: true,
         }
     }
 
@@ -76,7 +97,12 @@ impl Interpreter {
     }
 
     pub fn run(&mut self, program: &Program) -> Result<()> {
-        self.block(&program.stmts)
+        match self.block(&program.stmts) {
+            Err(e) if e.kind == ErrorKind::Return => {
+                Err(VxsError { kind: ErrorKind::Syntax, message: "`return` en dehors d'une fonction".into(), payload: None, ..e })
+            }
+            r => r,
+        }
     }
 
     fn block(&mut self, stmts: &[Stmt]) -> Result<()> {
@@ -145,6 +171,36 @@ impl Interpreter {
                     r?;
                 }
             }
+            Stmt::Try { body, catch_var, handler, .. } => match self.scoped(body) {
+                Err(e) if !e.kind.is_control() => {
+                    if let Some(h) = handler {
+                        let mut scope = HashMap::new();
+                        if let Some(v) = catch_var {
+                            scope.insert(v.clone(), Var { value: error_record(&e), mutable: false });
+                        }
+                        self.scopes.push(scope);
+                        let r = self.block(h);
+                        self.scopes.pop();
+                        r?;
+                    }
+                }
+                r => r?,
+            },
+            Stmt::Def(f) => {
+                if self.depth > 0 || self.scopes.len() > 1 {
+                    return Err(VxsError::at(ErrorKind::Syntax, "`def` n'est autorisé qu'au niveau principal du script", f.span));
+                }
+                self.functions.insert(f.name.clone(), f.clone());
+            }
+            Stmt::Return { value, span } => {
+                let v = match value {
+                    Some(p) => self.pipeline(p, true)?,
+                    None => Value::Nothing,
+                };
+                let mut e = VxsError::at(ErrorKind::Return, "return", *span);
+                e.payload = Some(Box::new(v));
+                return Err(e);
+            }
             Stmt::Pipeline(p) => {
                 let v = self.pipeline(p, false)?;
                 let text = v.render();
@@ -170,6 +226,14 @@ impl Interpreter {
     /// `capture` : la sortie du dernier élément est-elle récupérée comme
     /// valeur (vrai dans `let` ou `( … )`) ou affichée directement ?
     pub fn pipeline(&mut self, p: &Pipeline, capture: bool) -> Result<Value> {
+        let r = self.pipeline_inner(p, capture);
+        match r {
+            Err(e) if p.optional && !e.kind.is_control() => Ok(Value::Nothing),
+            r => r,
+        }
+    }
+
+    fn pipeline_inner(&mut self, p: &Pipeline, capture: bool) -> Result<Value> {
         let mut input = Value::Nothing;
         let n = p.elements.len();
         for (i, el) in p.elements.iter().enumerate() {
@@ -210,6 +274,9 @@ impl Interpreter {
             });
         }
         if !c.external {
+            if let Some(f) = self.functions.get(&c.name).cloned() {
+                return self.call(&f, input, args, c.span);
+            }
             if let Some(f) = builtins::lookup(&c.name) {
                 return f(self, input, args).map_err(|e| e.with_span(c.span));
             }
@@ -217,8 +284,104 @@ impl Interpreter {
         self.external(c, input, args, capture).map_err(|e| e.with_span(c.span))
     }
 
+    /// Appel d'une fonction `def`. Elle ne voit que ses paramètres, `$in`
+    /// (l'entrée du pipeline) et les globales : pas les variables de l'appelant.
+    fn call(&mut self, f: &FnDef, input: Value, args: Vec<BArg>, span: Span) -> Result<Value> {
+        if self.depth >= MAX_DEPTH {
+            return Err(VxsError::at(ErrorKind::Command, format!("récursion trop profonde (> {MAX_DEPTH} appels)"), span));
+        }
+        let mut scope = HashMap::new();
+        let mut vals = Vec::new();
+        for a in args {
+            match a {
+                BArg::Val(v, s) => vals.push((v, s)),
+                BArg::Flag(name, s) => {
+                    return Err(VxsError::at(ErrorKind::Syntax, format!("`{}` n'accepte pas d'option (--{name})", f.name), s))
+                }
+            }
+        }
+        if vals.len() != f.params.len() {
+            return Err(VxsError::at(
+                ErrorKind::Syntax,
+                format!("`{}` attend {} argument(s), reçu {}", f.name, f.params.len(), vals.len()),
+                span,
+            ));
+        }
+        for (p, (v, s)) in f.params.iter().zip(vals) {
+            let v = coerce(p, v).map_err(|e| e.with_span(s))?;
+            scope.insert(p.name.clone(), Var { value: v, mutable: false });
+        }
+        scope.insert("in".into(), Var { value: input, mutable: false });
+
+        let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+        self.depth += 1;
+        let r = self.body_value(&f.body);
+        self.depth -= 1;
+        self.scopes = saved;
+        match r {
+            Err(e) if e.kind == ErrorKind::Return => Ok(e.payload.map(|b| *b).unwrap_or(Value::Nothing)),
+            r => r,
+        }
+    }
+
+    /// Exécute un corps de fonction : la valeur de la dernière instruction
+    /// (si c'est un pipeline) est renvoyée au lieu d'être affichée.
+    fn body_value(&mut self, stmts: &[Stmt]) -> Result<Value> {
+        let Some((last, init)) = stmts.split_last() else { return Ok(Value::Nothing) };
+        self.block(init)?;
+        match last {
+            Stmt::Pipeline(p) => self.pipeline(p, true),
+            s => self.stmt(s).map(|_| Value::Nothing),
+        }
+    }
+
+    // ---- vérifications de permission (les refus sont journalisés) ----
+
+    fn denied(&mut self, r: Result<()>) -> Result<()> {
+        if let Err(e) = &r {
+            if let Some(a) = &self.audit {
+                a.denied(&e.message)?;
+            }
+        }
+        r
+    }
+    pub fn check_read(&mut self, path: &Path) -> Result<()> {
+        let r = self.policy.check_read(path);
+        self.denied(r)
+    }
+    pub fn check_write(&mut self, path: &Path) -> Result<()> {
+        let r = self.policy.check_write(path);
+        self.denied(r)
+    }
+    pub fn check_exec(&mut self, program: &str) -> Result<()> {
+        let r = self.policy.check_exec(program);
+        self.denied(r)
+    }
+
+    /// Point unique des actions qui modifient le système.
+    /// En dry-run : affiche `[DRY] action args` et ne fait rien.
+    /// Sinon : journalise le début (si impossible, l'action est annulée),
+    /// exécute, puis journalise le résultat.
+    pub fn act(&mut self, action: &str, args: &[String], f: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
+        if self.dry_run {
+            let shown: Vec<String> = std::iter::once(action.to_string()).chain(args.iter().map(|a| quote(a))).collect();
+            self.emit(&format!("[DRY] {}", shown.join(" ")))?;
+            return Ok(Value::Nothing);
+        }
+        let cwd = self.cwd.clone();
+        let id = match &mut self.audit {
+            Some(a) => Some(a.start(action, args, &cwd)?),
+            None => None,
+        };
+        let r = f(self);
+        if let (Some(a), Some(id)) = (&self.audit, id) {
+            a.end(&id, r.as_ref().map(|_| ()))?;
+        }
+        r
+    }
+
     fn external(&mut self, c: &Command, input: Value, args: Vec<BArg>, capture: bool) -> Result<Value> {
-        self.policy.check_exec(&c.name)?;
+        self.check_exec(&c.name)?;
         let mut argv = Vec::with_capacity(args.len());
         for a in args {
             argv.push(match a {
@@ -226,47 +389,50 @@ impl Interpreter {
                 BArg::Flag(f, _) => format!("--{f}"),
             });
         }
-        if self.dry_run {
-            let shown: Vec<String> = std::iter::once(c.name.clone()).chain(argv).map(|a| quote(&a)).collect();
-            self.emit(&format!("[DRY] {}", shown.join(" ")))?;
-            return Ok(Value::Nothing);
-        }
-        let program: PathBuf = if c.name.contains('/') { self.cwd.join(&c.name) } else { PathBuf::from(&c.name) };
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(&argv).current_dir(&self.cwd);
         let stdin_text = input.to_stdin()?;
         let has_input = input != Value::Nothing;
-        cmd.stdin(if has_input { Stdio::piped() } else { Stdio::inherit() });
+        let name = c.name.clone();
+        let mut logged = vec![name.clone()];
+        logged.extend(argv.iter().cloned());
+        let action = if self.dry_run { name.as_str() } else { "exec" }.to_string();
+        let shown = if self.dry_run { &logged[1..] } else { &logged[..] };
+        self.act(&action, shown, move |it| it.spawn(&name, &argv, has_input.then_some(stdin_text), capture))
+    }
+
+    fn spawn(&mut self, name: &str, argv: &[String], stdin: Option<String>, capture: bool) -> Result<Value> {
+        let program: PathBuf = if name.contains('/') { self.cwd.join(name) } else { PathBuf::from(name) };
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(argv).current_dir(&self.cwd);
+        cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::inherit() });
         let capture = capture || self.capture_external;
         if capture {
             cmd.stdout(Stdio::piped());
         }
+        if self.sandbox {
+            sandbox::confine(&mut cmd, &self.policy, &self.cwd)?;
+        }
         let mut child = cmd.spawn().map_err(|e| {
             let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                format!("commande introuvable : `{}`", c.name)
+                format!("commande introuvable : `{name}`")
             } else {
-                format!("impossible de lancer `{}` : {e}", c.name)
+                format!("impossible de lancer `{name}` : {e}")
             };
             VxsError::new(ErrorKind::Command, msg)
         })?;
-        if has_input {
-            let mut stdin = child.stdin.take().expect("stdin piped");
-            let writer = std::thread::spawn(move || {
-                let _ = stdin.write_all(stdin_text.as_bytes());
-            });
-            let output = child.wait_with_output();
-            let _ = writer.join();
-            return self.finish(c, output, capture);
-        }
+        let writer = stdin.map(|text| {
+            let mut pipe = child.stdin.take().expect("stdin piped");
+            std::thread::spawn(move || {
+                let _ = pipe.write_all(text.as_bytes());
+            })
+        });
         let output = child.wait_with_output();
-        self.finish(c, output, capture)
-    }
-
-    fn finish(&mut self, c: &Command, output: std::io::Result<std::process::Output>, capture: bool) -> Result<Value> {
+        if let Some(w) = writer {
+            let _ = w.join();
+        }
         let output = output.map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
         if !output.status.success() {
             let code = output.status.code().map_or("signal".to_string(), |c| c.to_string());
-            return Err(VxsError::new(ErrorKind::Command, format!("`{}` a échoué (code {code})", c.name)));
+            return Err(VxsError::new(ErrorKind::Command, format!("`{name}` a échoué (code {code})")));
         }
         if !capture {
             return Ok(Value::Nothing);
@@ -279,12 +445,17 @@ impl Interpreter {
     }
 
     pub fn lookup_var(&self, name: &str) -> Option<&Value> {
-        self.scopes.iter().rev().find_map(|s| s.get(name)).map(|v| &v.value)
+        self.scopes.iter().rev().find_map(|s| s.get(name)).map(|v| &v.value).or_else(|| self.globals.get(name))
     }
 
-    /// Définit une variable (pour l'hôte, ex. arguments du script).
+    /// Définit une variable globale en lecture seule (ex. `$args`).
     pub fn set_var(&mut self, name: &str, value: Value) {
-        self.scopes[0].insert(name.to_string(), Var { value, mutable: false });
+        self.globals.insert(name.to_string(), value);
+    }
+
+    /// Noms des fonctions définies (pour la complétion du REPL).
+    pub fn function_names(&self) -> Vec<String> {
+        self.functions.keys().cloned().collect()
     }
 
     pub fn path_from(&self, s: &str) -> PathBuf {
@@ -346,6 +517,15 @@ impl Interpreter {
                     }
                 }
             }
+            ExprKind::Try(inner) => match self.expr(inner, row) {
+                Err(err) if !err.kind.is_control() => Value::Nothing,
+                r => r?,
+            },
+            ExprKind::Binary(BinOp::Coalesce, l, r) => match self.expr(l, row) {
+                Ok(Value::Nothing) => self.expr(r, row)?,
+                Err(err) if !err.kind.is_control() => self.expr(r, row)?,
+                v => v?,
+            },
             ExprKind::Binary(op, l, r) => {
                 let lv = self.expr(l, row)?;
                 match op {
@@ -389,6 +569,31 @@ impl Interpreter {
     }
 }
 
+/// L'erreur attrapée par `catch err` : `{kind, message}`.
+fn error_record(e: &VxsError) -> Value {
+    Value::Record(vec![
+        ("kind".into(), Value::String(e.kind.label().into())),
+        ("message".into(), Value::String(e.message.clone())),
+    ])
+}
+
+/// Vérifie le type d'un paramètre ; une chaîne est acceptée là où un chemin
+/// est attendu.
+fn coerce(p: &Param, v: Value) -> Result<Value> {
+    let Some(ty) = p.ty.as_deref() else { return Ok(v) };
+    if ty == "any" || ty == v.type_name() {
+        return Ok(v);
+    }
+    match (ty, v) {
+        ("path", Value::String(s)) => Ok(Value::Path(PathBuf::from(s))),
+        ("float", Value::Int(i)) => Ok(Value::Float(i as f64)),
+        (_, v) => Err(VxsError::new(
+            ErrorKind::Type,
+            format!("le paramètre `{}` attend {ty}, reçu {}", p.name, v.type_name()),
+        )),
+    }
+}
+
 fn overflow() -> VxsError {
     VxsError::new(ErrorKind::Type, "dépassement de capacité entière")
 }
@@ -412,6 +617,7 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Int(a), Float(b)) | (Float(b), Int(a)) => Float(*a as f64 + b),
             (String(a), String(b)) => String(format!("{a}{b}")),
             (List(a), List(b)) => List(a.iter().chain(b).cloned().collect()),
+            (Path(a), String(b)) => Path(permissions::normalize(&a.join(b))),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::Sub => match (&l, &r) {
@@ -438,12 +644,12 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Float(a), Int(b)) => Float(a / *b as f64),
             _ => return Err(type_err(&l, &r)),
         },
-        BinOp::And | BinOp::Or => unreachable!("géré avec court-circuit"),
+        BinOp::And | BinOp::Or | BinOp::Coalesce => unreachable!("géré avec court-circuit"),
     })
 }
 
 /// Affichage d'un argument pour le dry-run, sans ambiguïté.
-fn quote(s: &str) -> String {
+pub fn quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./~=:@+%,".contains(c)) {
         s.to_string()
     } else {

@@ -10,7 +10,9 @@ use crate::ast::*;
 use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::lexer::{lex, StrPart, Token, TokenKind};
 
-const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null"];
+const KEYWORDS: &[&str] = &[
+    "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try", "catch", "def", "return",
+];
 
 pub fn parse(src: &str) -> Result<Program> {
     let tokens = lex(src)?;
@@ -71,18 +73,19 @@ fn is_command_word(w: &str) -> bool {
 
 fn binop(w: &str) -> Option<(BinOp, u8)> {
     Some(match w {
-        "or" => (BinOp::Or, 1),
-        "and" => (BinOp::And, 2),
-        "==" => (BinOp::Eq, 3),
-        "!=" => (BinOp::Ne, 3),
-        "<" => (BinOp::Lt, 3),
-        "<=" => (BinOp::Le, 3),
-        ">" => (BinOp::Gt, 3),
-        ">=" => (BinOp::Ge, 3),
-        "+" => (BinOp::Add, 4),
-        "-" => (BinOp::Sub, 4),
-        "*" => (BinOp::Mul, 5),
-        "/" => (BinOp::Div, 5),
+        "??" => (BinOp::Coalesce, 1),
+        "or" => (BinOp::Or, 2),
+        "and" => (BinOp::And, 3),
+        "==" => (BinOp::Eq, 4),
+        "!=" => (BinOp::Ne, 4),
+        "<" => (BinOp::Lt, 4),
+        "<=" => (BinOp::Le, 4),
+        ">" => (BinOp::Gt, 4),
+        ">=" => (BinOp::Ge, 4),
+        "+" => (BinOp::Add, 5),
+        "-" => (BinOp::Sub, 5),
+        "*" => (BinOp::Mul, 6),
+        "/" => (BinOp::Div, 6),
         _ => return None,
     })
 }
@@ -225,6 +228,76 @@ impl Parser {
         if self.is_word("if") {
             return self.if_stmt();
         }
+        if self.is_word("try") {
+            self.next();
+            let body = self.block()?;
+            let (mut catch_var, mut handler) = (None, None);
+            if matches!(self.peek_past_newlines(), TokenKind::Word(w) if w == "catch") {
+                self.skip_newlines();
+                self.next();
+                if *self.kind() != TokenKind::LBrace {
+                    catch_var = Some(self.ident("nom de la variable d'erreur")?.0);
+                }
+                handler = Some(self.block()?);
+            }
+            let end = self.prev_end();
+            return Ok(Stmt::Try { body, catch_var, handler, span: start.to(Span::new(end, end)) });
+        }
+        if self.is_word("def") {
+            self.next();
+            let (name, _) = self.ident("nom de fonction")?;
+            if crate::builtins::lookup(&name).is_some() {
+                return Err(VxsError::at(ErrorKind::Syntax, format!("`{name}` est une commande intégrée, choisissez un autre nom"), start));
+            }
+            self.expect(TokenKind::LBracket, "`[` (liste des paramètres)")?;
+            let mut params: Vec<Param> = Vec::new();
+            loop {
+                self.skip_newlines();
+                if *self.kind() == TokenKind::RBracket {
+                    break;
+                }
+                let tok = self.peek().clone();
+                let TokenKind::Word(w) = &tok.kind else {
+                    return self.err(format!("paramètre attendu, trouvé {}", self.describe()));
+                };
+                self.next();
+                let (pname, ty) = match w.split_once(':') {
+                    Some((n, "")) => (n.to_string(), Some(self.ident("type du paramètre")?.0)),
+                    Some((n, t)) => (n.to_string(), Some(t.to_string())),
+                    None => (w.clone(), None),
+                };
+                if pname.is_empty() || !pname.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    return Err(VxsError::at(ErrorKind::Syntax, format!("nom de paramètre invalide `{pname}`"), tok.span));
+                }
+                if let Some(t) = &ty {
+                    const TYPES: &[&str] = &["any", "nothing", "bool", "int", "float", "size", "string", "path", "list", "record"];
+                    if !TYPES.contains(&t.as_str()) {
+                        return Err(VxsError::at(ErrorKind::Syntax, format!("type inconnu `{t}` (types : {})", TYPES.join(", ")), tok.span));
+                    }
+                }
+                if params.iter().any(|p| p.name == pname) {
+                    return Err(VxsError::at(ErrorKind::Syntax, format!("paramètre `{pname}` en double"), tok.span));
+                }
+                params.push(Param { name: pname, ty });
+                self.skip_newlines();
+                if *self.kind() == TokenKind::Comma {
+                    self.next();
+                }
+            }
+            self.next();
+            let body = self.block()?;
+            let end = self.prev_end();
+            return Ok(Stmt::Def(std::rc::Rc::new(FnDef { name, params, body, span: start.to(Span::new(end, end)) })));
+        }
+        if self.is_word("return") {
+            self.next();
+            let value = match self.kind() {
+                TokenKind::Newline | TokenKind::Semi | TokenKind::RBrace | TokenKind::Eof => None,
+                _ => Some(self.pipeline()?),
+            };
+            let end = self.prev_end();
+            return Ok(Stmt::Return { value, span: start.to(Span::new(end, end)) });
+        }
         if self.is_word("for") {
             self.next();
             let (var, _) = self.ident("nom de variable de boucle")?;
@@ -275,7 +348,11 @@ impl Parser {
             self.skip_newlines();
             elements.push(self.element()?);
         }
-        Ok(Pipeline { elements, span: start.to(Span::new(self.prev_end(), self.prev_end())) })
+        let optional = self.is_word("?");
+        if optional {
+            self.next();
+        }
+        Ok(Pipeline { elements, optional, span: start.to(Span::new(self.prev_end(), self.prev_end())) })
     }
 
     fn element(&mut self) -> Result<Element> {
@@ -319,6 +396,16 @@ impl Parser {
                 | TokenKind::Eof => break,
                 TokenKind::Comma => {
                     return self.err("`,` inattendue dans les arguments : mettez le texte entre guillemets")
+                }
+                // `?` final : marque le pipeline comme facultatif
+                TokenKind::Word(w)
+                    if w == "?"
+                        && matches!(
+                            self.tokens[self.pos + 1].kind,
+                            TokenKind::Pipe | TokenKind::Newline | TokenKind::Semi | TokenKind::RBrace | TokenKind::RParen | TokenKind::Eof
+                        ) =>
+                {
+                    break
                 }
                 TokenKind::Word(w) if w.starts_with("--") && w.len() > 2 => {
                     self.next();
@@ -365,13 +452,17 @@ impl Parser {
             _ => return self.postfix_atom(),
         };
         self.next();
-        let inner = self.expr_bp(5)?;
+        let inner = self.expr_bp(6)?;
         let span = tok.span.to(inner.span);
         Ok(Expr::new(ExprKind::Unary(op, Box::new(inner)), span))
     }
 
     fn postfix_atom(&mut self) -> Result<Expr> {
         let mut e = self.atom()?;
+        if self.is_word("?") {
+            let span = self.next().span;
+            e = Expr::new(ExprKind::Try(Box::new(e.clone())), e.span.to(span));
+        }
         // `(expr).champ` : un mot `.champ` collé à l'expression
         while let TokenKind::Word(w) = self.kind().clone() {
             if !(w.starts_with('.') && self.peek().span.start == e.span.end && w.len() > 1) {

@@ -5,13 +5,16 @@
 //! `highlight` (coloration syntaxique du REPL).
 
 pub mod ast;
+pub mod audit;
 pub mod builtins;
 pub mod error;
+pub mod fsops;
 pub mod highlight;
 pub mod interpreter;
 pub mod lexer;
 pub mod parser;
 pub mod permissions;
+pub mod sandbox;
 pub mod value;
 
 pub use error::{ErrorKind, Result, VxsError};

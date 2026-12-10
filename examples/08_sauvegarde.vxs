@@ -1,0 +1,11 @@
+# Sauvegarde des fichiers du dossier courant, journalisée.
+# Testez d'abord avec --dry-run (la dernière ligne échouera alors, car le
+# dossier de sauvegarde n'a pas réellement été créé).
+needs: fs.read ., fs.write ./sauvegarde
+
+mkdir ./sauvegarde --parents
+for f in (ls . | where type == "file") {
+    cp $f.path ./sauvegarde --force
+}
+ls ./sauvegarde | select name size | to json | save ./sauvegarde/index.json --force
+print "sauvegarde terminée"

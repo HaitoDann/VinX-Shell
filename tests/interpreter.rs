@@ -1,41 +1,17 @@
 //! Tests de bout en bout : source VXS → sortie.
 
-use std::cell::RefCell;
-use std::io::Write;
-use std::rc::Rc;
-use vxs::permissions::Policy;
-use vxs::{ErrorKind, Interpreter, Mode, VxsError};
-
-#[derive(Clone, Default)]
-struct Buf(Rc<RefCell<Vec<u8>>>);
-impl Write for Buf {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(b);
-        Ok(b.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+mod common;
+use common::{exec, fail, run};
+use vxs::{ErrorKind, Mode, VxsError};
 
 fn run_in(src: &str, mode: Mode, cwd: Option<&std::path::Path>, dry: bool) -> Result<String, VxsError> {
-    let buf = Buf::default();
-    let mut it = Interpreter::new(Policy::unrestricted());
-    it.out = Box::new(buf.clone());
-    it.capture_external = true;
-    it.dry_run = dry;
-    if let Some(c) = cwd {
-        it.cwd = c.to_path_buf();
-    }
-    it.run_source(src, mode)?;
-    let out = String::from_utf8(buf.0.borrow().clone()).unwrap();
-    Ok(out)
-}
-fn run(src: &str) -> String {
-    run_in(src, Mode::Interactive, None, false).unwrap_or_else(|e| panic!("{}", e.render(src, "test")))
-}
-fn fail(src: &str) -> VxsError {
-    run_in(src, Mode::Interactive, None, false).expect_err(src)
+    let cwd = cwd.map(|c| c.to_path_buf());
+    exec(src, mode, move |it| {
+        if let Some(c) = cwd {
+            it.cwd = c;
+        }
+        it.dry_run = dry;
+    })
 }
 
 #[test]

@@ -267,3 +267,61 @@ mod tests {
         assert_eq!(l.to_stdin().unwrap(), "a\n2\n");
     }
 }
+
+// ---- conversion JSON ----
+
+impl Value {
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value as J;
+        match self {
+            Value::Nothing => J::Null,
+            Value::Bool(b) => J::Bool(*b),
+            Value::Int(i) => J::from(*i),
+            Value::Float(f) => serde_json::Number::from_f64(*f).map_or(J::Null, J::Number),
+            Value::Size(b) => J::from(*b),
+            Value::String(s) => J::String(s.clone()),
+            Value::Path(p) => J::String(p.to_string_lossy().into_owned()),
+            Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
+            Value::Record(r) => J::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),
+        }
+    }
+
+    pub fn to_json_string(&self) -> String {
+        serde_json::to_string_pretty(&self.to_json()).unwrap_or_default()
+    }
+
+    pub fn from_json(j: serde_json::Value) -> Value {
+        use serde_json::Value as J;
+        match j {
+            J::Null => Value::Nothing,
+            J::Bool(b) => Value::Bool(b),
+            J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
+            J::String(s) => Value::String(s),
+            J::Array(a) => Value::List(a.into_iter().map(Value::from_json).collect()),
+            J::Object(o) => Value::Record(o.into_iter().map(|(k, v)| (k, Value::from_json(v))).collect()),
+        }
+    }
+
+    pub fn from_json_str(s: &str) -> Result<Value> {
+        serde_json::from_str(s)
+            .map(Value::from_json)
+            .map_err(|e| VxsError::new(ErrorKind::Type, format!("JSON invalide : {e}")))
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        let v = Value::Record(vec![
+            ("a".into(), Value::List(vec![Value::Int(1), Value::Float(1.5), Value::Nothing])),
+            ("b".into(), Value::String("x".into())),
+            ("c".into(), Value::Bool(true)),
+        ]);
+        assert_eq!(Value::from_json_str(&v.to_json_string()).unwrap(), v);
+        assert_eq!(Value::Size(10).to_json(), serde_json::json!(10));
+        assert!(Value::from_json_str("{").is_err());
+    }
+}
