@@ -242,7 +242,7 @@ mod tests {
     fn parse_all_kinds() {
         let d = tempfile::tempdir().unwrap();
         let caps = parse_needs("fs.read ., fs.write ~/out, proc.exec [git, ls], net.none", d.path(), d.path()).unwrap();
-        let root = d.path().canonicalize().unwrap();
+        let root = crate::platform::strip_verbatim(d.path().canonicalize().unwrap());
         assert_eq!(caps[0], Capability::FsRead(root.clone()));
         assert_eq!(caps[1], Capability::FsWrite(root.join("out")));
         assert_eq!(caps[2], Capability::ProcExec(vec!["git".into(), "ls".into()]));
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn checks_and_dotdot_escape() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().canonicalize().unwrap();
+        let root = resolve(d.path());
         std::fs::create_dir(root.join("docs")).unwrap();
         std::fs::create_dir(root.join("secret")).unwrap();
         let p = Policy::from_caps(parse_needs("fs.read docs, proc.exec [git]", &root, &root).unwrap());
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn symlink_escape_blocked() {
         let d = tempfile::tempdir().unwrap();
-        let root = d.path().canonicalize().unwrap();
+        let root = resolve(d.path());
         std::fs::create_dir(root.join("docs")).unwrap();
         std::fs::create_dir(root.join("secret")).unwrap();
         std::os::unix::fs::symlink(root.join("secret"), root.join("docs/lien")).unwrap();
@@ -294,8 +294,10 @@ mod tests {
 
     #[test]
     fn write_implies_read() {
-        let p = Policy::from_caps(vec![Capability::FsWrite(PathBuf::from("/data"))]);
-        assert!(p.check_read(Path::new("/data/x")).is_ok());
+        let d = tempfile::tempdir().unwrap();
+        let root = resolve(d.path());
+        let p = Policy::from_caps(vec![Capability::FsWrite(root.clone())]);
+        assert!(p.check_read(&root.join("x")).is_ok());
     }
 
     #[test]

@@ -94,9 +94,11 @@ fn audit_log_records_actions_and_denials() {
 fn audit_failure_cancels_action() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path().to_path_buf();
+    std::fs::write(d.path().join("f"), "").unwrap();
+    let blocker = d.path().join("f/audit.log");
     let e = exec("mkdir ./x", Mode::Interactive, move |it| {
         it.cwd = dir;
-        it.audit = Some(Audit::new("/proc/vxs-non/audit.log".into(), "t"));
+        it.audit = Some(Audit::new(blocker, "t"));
     })
     .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Io);

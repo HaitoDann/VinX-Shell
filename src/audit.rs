@@ -130,7 +130,10 @@ mod tests {
 
     #[test]
     fn unwritable_log_fails_closed() {
-        let mut a = Audit::new(PathBuf::from("/proc/vxs-impossible/audit.log"), "s");
-        assert_eq!(a.start("rm", &[], std::path::Path::new("/")).unwrap_err().kind, ErrorKind::Io);
+        // le « dossier » parent est en fait un fichier : impossible d'y écrire
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("fichier"), "").unwrap();
+        let mut a = Audit::new(d.path().join("fichier/sous/audit.log"), "s");
+        assert_eq!(a.start("rm", &[], d.path()).unwrap_err().kind, ErrorKind::Io);
     }
 }
