@@ -16,9 +16,9 @@ fn run_in(src: &str, mode: Mode, cwd: Option<&std::path::Path>, dry: bool) -> Re
 
 #[test]
 fn variables_and_interpolation() {
-    assert_eq!(run("let nom = \"Ana\"\nprint \"Bonjour {nom} !\""), "Bonjour Ana !\n");
+    assert_eq!(run("let nom = \"Ana\"\nprint \"Bonjour $nom !\""), "Bonjour Ana !\n");
     assert_eq!(run("let mut n = 1\nn = $n + 41\nprint $n"), "42\n");
-    assert_eq!(run("let r = {a: {b: 7}}\nprint $r.a.b \"{r.a.b}\""), "7 7\n");
+    assert_eq!(run("let r = {a: {b: 7}}\nprint $r.a.b \"$r.a.b\""), "7 7\n");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn structured_pipeline() {
     assert_eq!(out, "2\n");
     let out = run_in("let f = ls . | where size > 1kb | sort size\nprint $f.name", Mode::Interactive, Some(d.path()), false).unwrap();
     assert_eq!(out, "moyen.iso\ngros.iso\n");
-    let out = run_in("for f in (ls .) {\n  if $f.size < 100b { print \"petit : {f.name}\" }\n}", Mode::Interactive, Some(d.path()), false).unwrap();
+    let out = run_in("for f in (ls .) {\n  if $f.size < 100b { print \"petit : $f.name\" }\n}", Mode::Interactive, Some(d.path()), false).unwrap();
     assert_eq!(out, "petit : petit.txt\n");
 }
 

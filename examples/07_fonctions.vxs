@@ -1,7 +1,7 @@
 needs: fs.read .
 
 # Fonctions typées ; elles ne voient pas les variables de l'appelant
-def taille_totale [dossier: path] {
+def taille_totale(dossier: path) {
     let mut total = 0b
     for f in (ls $dossier) {
         total = $total + $f.size
@@ -9,10 +9,10 @@ def taille_totale [dossier: path] {
     $total
 }
 
-def gros [seuil: size] {
+def gros(seuil: size) {
     $in | where size > $seuil | select name size
 }
 
 let total = taille_totale .
-print "total : {total}"
+print "total : $total"
 ls . | gros 2kb

@@ -5,4 +5,4 @@ let nom = "VinX"
 let mut version = 1
 version = $version + 1
 let noyau = uname -s
-print "{nom} v{version} tourne sur {noyau}"
+print "$nom v$version tourne sur $noyau"

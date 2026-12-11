@@ -37,9 +37,9 @@ cargo build --release
 
 1. **Une commande, c'est un nom suivi d'arguments** : `ls ~/docs`. Un mot qui commence par une lettre en tête de ligne est une commande. `^nom` force un programme externe (`^./build.sh`).
 2. **`let` crée une variable, `$` la lit** : `let nom = "Ana"`, puis `print $nom`. `let mut` la rend modifiable (`n = $n + 1`). Pour un champ : `$f.size`.
-3. **Interpolation** : `"Bonjour {nom}"`. Le résultat reste une seule chaîne. Les guillemets simples `'…'` n'interpolent pas.
+3. **Interpolation** : `"Bonjour $nom"`, `"$f.name"`, ou `"${nom}.txt"` pour coller du texte juste après. Le résultat reste une seule chaîne. `\$` écrit un dollar. Les guillemets simples `'…'` n'interpolent pas.
 4. **`|` transmet une valeur** : `ls . | where size > 1mb | sort size --desc | select name size`.
-5. **`if` et `for` utilisent des accolades** : `if $x > 3 { … } else { … }` et `for f in (ls .) { … }`.
+5. **`if`, `for` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }` et `for f in (ls .) { … }`.
 6. **`needs:` sur la première ligne** : `needs: fs.read ~/docs, fs.write ~/backup, proc.exec [git, gzip], net.none`.
 
 Les opérateurs doivent être entourés d'espaces (`$x > 3`), ce qui lève toute ambiguïté avec les options comme `-la`.
@@ -54,7 +54,7 @@ let hote = $conf.host ?? "localhost" # `??` : valeur par défaut si null ou erre
 try {
     rm ./vieux --recursive
 } catch err {
-    print "échec ({err.kind}) : {err.message}"
+    print "échec ($err.kind) : $err.message"
 }
 error "message"                      # lève une erreur
 exit 2                               # termine (jamais attrapé par try)
@@ -63,12 +63,12 @@ exit 2                               # termine (jamais attrapé par try)
 ### Fonctions
 
 ```vxs
-def taille [dossier: path] {
+def taille(dossier: path) {
     let mut total = 0b
     for f in (ls $dossier) { total = $total + $f.size }
     $total                           # la dernière valeur est renvoyée
 }
-def gros [seuil: size] { $in | where size > $seuil }   # $in : entrée du pipeline
+def gros(seuil: size) { $in | where size > $seuil }   # $in : entrée du pipeline
 
 let t = taille ~/docs
 ls ~/docs | gros 1mb
@@ -83,7 +83,7 @@ Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les v
 
 ### Interpolation
 
-`"{x}"` et `"{x.champ}"` acceptent seulement des variables. Pour une expression, passez d'abord par `let`.
+`"$x"`, `"$x.champ"` et `"${x}"` acceptent seulement des variables. Pour une expression, passez d'abord par `let`.
 
 ### Littéraux
 

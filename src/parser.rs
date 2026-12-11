@@ -261,11 +261,14 @@ impl Parser {
             if crate::builtins::lookup(&name).is_some() {
                 return Err(VxsError::at(ErrorKind::Syntax, format!("`{name}` est une commande intégrée, choisissez un autre nom"), start));
             }
-            self.expect(TokenKind::LBracket, "`[` (liste des paramètres)")?;
+            if *self.kind() == TokenKind::LBracket {
+                return self.err("les paramètres s'écrivent entre parenthèses : def nom(a, b: int) { … }");
+            }
+            self.expect(TokenKind::LParen, "`(` (liste des paramètres)")?;
             let mut params: Vec<Param> = Vec::new();
             loop {
                 self.skip_newlines();
-                if *self.kind() == TokenKind::RBracket {
+                if *self.kind() == TokenKind::RParen {
                     break;
                 }
                 let tok = self.peek().clone();
@@ -292,8 +295,12 @@ impl Parser {
                 }
                 params.push(Param { name: pname, ty });
                 self.skip_newlines();
-                if *self.kind() == TokenKind::Comma {
-                    self.next();
+                match self.kind() {
+                    TokenKind::Comma => {
+                        self.next();
+                    }
+                    TokenKind::RParen => {}
+                    _ => return self.err(format!("`,` ou `)` attendu, trouvé {}", self.describe())),
                 }
             }
             self.next();

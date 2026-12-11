@@ -8,13 +8,18 @@
 //!
 //! Le lexer a un mode tolérant (`lex_tolerant`) qui ne s'arrête jamais :
 //! il sert à la coloration syntaxique pendant la frappe.
+//!
+//! Dans une chaîne `"…"`, `$nom` (ou `$nom.champ`) insère une variable ;
+//! `${nom}` permet de coller du texte juste après (`"${nom}.txt"`).
+//! Un `$` qui n'est suivi ni d'un nom ni de `{` reste un simple caractère ;
+//! `\$` l'écrit toujours littéralement.
 
 use crate::error::{ErrorKind, Result, Span, VxsError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StrPart {
     Lit(String),
-    /// `{nom}` ou `{nom.champ}` dans une chaîne entre guillemets doubles.
+    /// `$nom`, `$nom.champ` ou `${nom}` dans une chaîne entre guillemets doubles.
     Var { name: String, path: Vec<String>, span: Span },
 }
 
@@ -198,24 +203,25 @@ impl<'a> Lexer<'a> {
                         }
                     });
                 }
-                '{' => {
+                '$' if self.peek() == Some('{') || self.peek().is_some_and(is_ident_start) => {
                     let vstart = self.pos - 1;
-                    if self.peek() == Some('$') {
+                    let braced = self.peek() == Some('{');
+                    if braced {
                         self.bump();
-                    }
-                    if !self.peek().is_some_and(is_ident_start) {
-                        return Err(VxsError::at(
-                            ErrorKind::Syntax,
-                            "attendu un nom de variable après `{` (écrire \\{ pour une accolade)",
-                            Span::new(vstart, self.pos),
-                        ));
+                        if !self.peek().is_some_and(is_ident_start) {
+                            return Err(VxsError::at(
+                                ErrorKind::Syntax,
+                                "nom de variable attendu après `${`",
+                                Span::new(vstart, self.pos),
+                            ));
+                        }
                     }
                     let name = self.ident();
                     let path = self.field_path();
-                    if self.bump() != Some('}') {
+                    if braced && self.bump() != Some('}') {
                         return Err(VxsError::at(
                             ErrorKind::Syntax,
-                            "`}` attendu pour fermer l'interpolation",
+                            "`}` attendu pour fermer `${…}`",
                             Span::new(vstart, self.pos),
                         ));
                     }
@@ -309,7 +315,7 @@ mod tests {
 
     #[test]
     fn interpolation() {
-        let k = kinds(r#""salut {nom.court} !""#);
+        let k = kinds(r#""salut $nom.court !""#);
         let TokenKind::Str(parts) = &k[0] else { panic!() };
         assert_eq!(parts.len(), 3);
         assert!(matches!(&parts[1], StrPart::Var { name, path, .. } if name == "nom" && path == &["court"]));
@@ -317,8 +323,15 @@ mod tests {
 
     #[test]
     fn escapes_and_raw_strings() {
-        assert_eq!(kinds(r#""a\{b\}\n""#)[0], TokenKind::Str(vec![StrPart::Lit("a{b}\n".into())]));
-        assert_eq!(kinds("'{pas $interp}'")[0], TokenKind::Str(vec![StrPart::Lit("{pas $interp}".into())]));
+        assert_eq!(kinds(r#""a{b}\$x 5$\n""#)[0], TokenKind::Str(vec![StrPart::Lit("a{b}$x 5$\n".into())]));
+        assert_eq!(kinds("'pas $interp'")[0], TokenKind::Str(vec![StrPart::Lit("pas $interp".into())]));
+    }
+
+    #[test]
+    fn braced_interpolation() {
+        let TokenKind::Str(parts) = &kinds(r#""${nom}.txt""#)[0] else { panic!() };
+        assert!(matches!(&parts[0], StrPart::Var { name, path, .. } if name == "nom" && path.is_empty()));
+        assert_eq!(parts[1], StrPart::Lit(".txt".into()));
     }
 
     #[test]
@@ -339,7 +352,8 @@ mod tests {
     fn errors() {
         assert!(lex("\"abc").is_err());
         assert!(lex("$ x").is_err());
-        assert!(lex("\"{ }\"").is_err());
+        assert!(lex("\"${ }\"").is_err());
+        assert!(lex("\"${a\"").is_err());
         assert!(lex("\"\\q\"").is_err());
     }
 

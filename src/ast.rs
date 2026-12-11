@@ -19,7 +19,7 @@ pub enum Stmt {
     For { var: String, iter: Expr, body: Block, span: Span },
     /// `try { … } catch err { … }` (le `catch` est facultatif).
     Try { body: Block, catch_var: Option<String>, handler: Option<Block>, span: Span },
-    /// `def nom [a, b: int] { … }`
+    /// `def nom(a, b: int) { … }`
     Def(std::rc::Rc<FnDef>),
     Return { value: Option<Pipeline>, span: Span },
     Pipeline(Pipeline),
@@ -115,7 +115,7 @@ pub enum Literal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Literal(Literal),
-    /// Chaîne interpolée `"… {x} …"`.
+    /// Chaîne interpolée `"… $x …"`.
     Interp(Vec<StrPart>),
     Var(String),
     /// Nom nu dans un `where` : champ de la ligne courante.

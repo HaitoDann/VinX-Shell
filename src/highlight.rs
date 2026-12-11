@@ -7,7 +7,7 @@
 
 use crate::builtins;
 use crate::error::Span;
-use crate::lexer::{lex_tolerant, TokenKind};
+use crate::lexer::{lex_tolerant, StrPart, TokenKind};
 use crate::ast::Literal;
 use crate::parser::classify_word;
 use std::path::Path;
@@ -117,9 +117,23 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                     }
                 }
             }
-            TokenKind::Str(_) => {
+            TokenKind::Str(parts) => {
                 at_command = false;
-                Some(Style::String)
+                // les `$variables` insérées dans le texte gardent leur couleur
+                let mut pos = tok.span.start;
+                for p in parts {
+                    if let StrPart::Var { span, .. } = p {
+                        if span.start > pos {
+                            out.push((Span::new(pos, span.start), Style::String));
+                        }
+                        out.push((*span, Style::Var));
+                        pos = span.end;
+                    }
+                }
+                if pos < tok.span.end {
+                    out.push((Span::new(pos, tok.span.end), Style::String));
+                }
+                None
             }
             TokenKind::Var { .. } => {
                 at_command = false;
@@ -214,6 +228,14 @@ mod tests {
         assert!(s.contains(&("\"t\"".into(), Style::String)));
         assert!(s.contains(&("$y".into(), Style::Var)));
         assert!(s.contains(&("# c".into(), Style::Comment)));
+    }
+
+    #[test]
+    fn variables_inside_strings() {
+        let s = styles("print \"a $x b\"");
+        assert_eq!(s[1], ("\"a ".into(), Style::String));
+        assert_eq!(s[2], ("$x".into(), Style::Var));
+        assert_eq!(s[3], (" b\"".into(), Style::String));
     }
 
     #[test]
