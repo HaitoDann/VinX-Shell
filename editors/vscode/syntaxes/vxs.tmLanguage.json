@@ -1,0 +1,174 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "VXS",
+  "scopeName": "source.vxs",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#needs"
+    },
+    {
+      "include": "#def"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#string-double"
+    },
+    {
+      "include": "#string-single"
+    },
+    {
+      "include": "#variable"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#flag"
+    },
+    {
+      "include": "#path"
+    },
+    {
+      "include": "#operator"
+    },
+    {
+      "include": "#command"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.vxs",
+      "match": "#.*$"
+    },
+    "needs": {
+      "match": "^\\s*(needs)(:)(.*)$",
+      "captures": {
+        "1": {
+          "name": "keyword.other.needs.vxs"
+        },
+        "2": {
+          "name": "punctuation.separator.vxs"
+        },
+        "3": {
+          "patterns": [
+            {
+              "name": "support.type.capability.vxs",
+              "match": "\\b(fs\\.read|fs\\.write|proc\\.exec|net\\.none|net\\.all|env|time|memory)\\b"
+            },
+            {
+              "include": "#number"
+            },
+            {
+              "include": "#path"
+            },
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      }
+    },
+    "def": {
+      "match": "\\b(def)\\s+([A-Za-z_][\\w-]*)(?:\\s*\\(([^)]*)\\))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.def.vxs"
+        },
+        "2": {
+          "name": "entity.name.function.vxs"
+        },
+        "3": {
+          "patterns": [
+            {
+              "match": "([A-Za-z_]\\w*)\\s*(:)\\s*(\\w+)",
+              "captures": {
+                "1": {
+                  "name": "variable.parameter.vxs"
+                },
+                "3": {
+                  "name": "support.type.vxs"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "name": "keyword.control.vxs",
+          "match": "\\b(if|else|for|in|try|catch|return|exit|where)\\b"
+        },
+        {
+          "name": "storage.modifier.vxs",
+          "match": "\\b(let|mut)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.vxs",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.vxs",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    },
+    "variable": {
+      "name": "variable.other.vxs",
+      "match": "\\$(\\{[A-Za-z_]\\w*\\}|[A-Za-z_]\\w*(\\.[\\w-]+)*)"
+    },
+    "string-double": {
+      "name": "string.quoted.double.vxs",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.vxs",
+          "match": "\\\\."
+        },
+        {
+          "include": "#variable"
+        }
+      ]
+    },
+    "string-single": {
+      "name": "string.quoted.single.vxs",
+      "begin": "'",
+      "end": "'"
+    },
+    "number": {
+      "name": "constant.numeric.vxs",
+      "match": "(?<![\\w./-])-?\\d+(\\.\\d+)?(b|kb|kib|mb|mib|gb|gib|tb|tib|ms|s|min|m|h|d)?\\b"
+    },
+    "flag": {
+      "name": "variable.parameter.flag.vxs",
+      "match": "(?<=\\s)--?[A-Za-z][\\w-]*"
+    },
+    "path": {
+      "name": "string.unquoted.path.vxs",
+      "match": "(?<![\\w$])(~|\\.\\.?)?/[^\\s{}()\\[\\],|;]*|(?<![\\w$])~(?=\\s|$)"
+    },
+    "operator": {
+      "name": "keyword.operator.vxs",
+      "match": "(?<=\\s)(==|!=|<=|>=|\\?\\?|=|<|>|\\+|-|\\*|/|\\?)(?=\\s|$)|\\|"
+    },
+    "command": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.vxs",
+          "match": "(?<=^|\\||\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help)\\b"
+        },
+        {
+          "name": "entity.name.function.call.vxs",
+          "match": "(?<=^|\\||\\{|;)\\s*(?!(?:if|else|for|in|try|catch|return|exit|where|let|mut|def|and|or|not|true|false|null)\\b)\\^?[A-Za-z_][\\w.-]*"
+        }
+      ]
+    }
+  }
+}

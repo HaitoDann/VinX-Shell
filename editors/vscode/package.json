@@ -1,0 +1,42 @@
+{
+  "name": "vxs",
+  "displayName": "VXS (VinX Shell)",
+  "description": "Coloration syntaxique, extraits et vérification pour les scripts VXS.",
+  "version": "0.1.0",
+  "publisher": "vinx",
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/HaitoDann/VinX-Shell" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages", "Snippets", "Linters"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [{
+      "id": "vxs",
+      "aliases": ["VXS", "vxs"],
+      "extensions": [".vxs"],
+      "firstLine": "^#!.*\\bvxs\\b",
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{ "language": "vxs", "scopeName": "source.vxs", "path": "./syntaxes/vxs.tmLanguage.json" }],
+    "snippets": [{ "language": "vxs", "path": "./snippets.json" }],
+    "commands": [
+      { "command": "vxs.run", "title": "VXS : exécuter le script" },
+      { "command": "vxs.dryRun", "title": "VXS : simuler (--dry-run)" },
+      { "command": "vxs.check", "title": "VXS : vérifier le script" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "vxs.run", "when": "resourceLangId == vxs" },
+        { "command": "vxs.dryRun", "when": "resourceLangId == vxs" }
+      ]
+    },
+    "configuration": {
+      "title": "VXS",
+      "properties": {
+        "vxs.path": { "type": "string", "default": "vxs", "description": "Chemin de l'exécutable vxs." },
+        "vxs.checkOnSave": { "type": "boolean", "default": true, "description": "Lancer `vxs check` à chaque enregistrement." }
+      }
+    }
+  }
+}

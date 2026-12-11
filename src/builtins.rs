@@ -22,7 +22,7 @@ pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
 
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe", "mkdir", "rm", "cp", "mv",
-    "save", "open", "from", "to", "error", "exit", "sandbox",
+    "save", "open", "from", "to", "error", "exit", "sandbox", "help",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -49,6 +49,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "error" => error,
         "exit" => exit,
         "sandbox" => sandbox,
+        "help" => help,
         _ => return None,
     })
 }
@@ -307,6 +308,14 @@ fn exit(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> 
         Some((v, s)) => return Err(VxsError::at(ErrorKind::Type, format!("`exit` attend un entier entre 0 et 255, reçu {v}"), *s)),
     };
     Err(VxsError::new(ErrorKind::Exit(code), format!("exit {code}")))
+}
+
+/// `help [sujet]` : aide en français.
+fn help(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("help", args, &[])?;
+    max_args("help", &vals, 1)?;
+    let topic = vals.first().map(|(v, _)| v.to_string());
+    crate::help::help(topic.as_deref()).map(Value::String).map_err(|m| VxsError::new(ErrorKind::Name, m))
 }
 
 /// `sandbox` : état du confinement des programmes externes.

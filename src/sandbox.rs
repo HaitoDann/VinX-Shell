@@ -33,6 +33,26 @@ pub fn status() -> (bool, bool, Option<i32>) {
 #[cfg(target_os = "linux")]
 pub use linux::{abi_version, confine};
 
+/// Limite la mémoire virtuelle d'un programme externe (`needs: memory …`).
+#[cfg(target_os = "linux")]
+pub fn limit_memory(cmd: &mut std::process::Command, bytes: u64) {
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        cmd.pre_exec(move || {
+            let lim = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+            if libc::setrlimit(libc::RLIMIT_AS, &lim) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn limit_memory(_cmd: &mut std::process::Command, _bytes: u64) {
+    warn_once("`needs: memory` n'est appliqué que sous Linux");
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn abi_version() -> Option<i32> {
     None

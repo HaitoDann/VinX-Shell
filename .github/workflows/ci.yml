@@ -53,3 +53,20 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/${{ matrix.target }}/release/${{ matrix.file }}
+
+  vscode:
+    name: Extension VS Code (.vsix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - working-directory: editors/vscode
+        run: |
+          node --check extension.js
+          npx -y @vscode/vsce package --no-dependencies -o vxs-vscode.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vxs-vscode
+          path: editors/vscode/vxs-vscode.vsix

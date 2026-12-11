@@ -23,6 +23,18 @@ pub fn state_dir() -> Option<PathBuf> {
     Some(base.join("vxs"))
 }
 
+/// Dossier de configuration : `$XDG_CONFIG_HOME/vxs` ou `~/.config/vxs`
+/// sous Linux, `%APPDATA%\\vxs` sous Windows.
+pub fn config_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("vxs"));
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("vxs"))
+}
+
 /// Sous Windows, `canonicalize` renvoie `\\?\C:\…` : on retire ce préfixe
 /// pour afficher et comparer des chemins ordinaires.
 pub fn strip_verbatim(p: PathBuf) -> PathBuf {

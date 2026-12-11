@@ -1,4 +1,5 @@
-//! Point d'entrée : `vxs` (REPL), `vxs script.vxs`, `vxs -c "code"`.
+//! Point d'entrée : `vxs` (REPL), `vxs script.vxs`, `vxs -c "code"`,
+//! et les sous-commandes `check`, `trust`, `untrust`, `trusted`, `ide`.
 
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
 use rustyline::highlight::Highlighter;
@@ -7,32 +8,77 @@ use rustyline::history::DefaultHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{Editor, Helper};
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use vxs::audit::{default_path, Audit};
 use vxs::highlight::{default_resolver, highlight, is_incomplete};
 use vxs::permissions::Policy;
-use vxs::audit::{default_path, Audit};
+use vxs::trust::Store;
 use vxs::{ErrorKind, Interpreter, Mode, Value};
 
 const USAGE: &str = "\
 VXS (VinX Shell) — shell sécurisé à valeurs typées
 
 usage :
-  vxs                       lance le REPL
+  vxs                          lance le REPL
   vxs [options] script.vxs [args…]
   vxs [options] -c \"code\"
+  vxs check script.vxs         vérifie un script sans l'exécuter
+  vxs ide [script.vxs]         éditeur intégré (F5 exécuter, F6 simulation)
+  vxs trust script.vxs         valide un script après relecture
+  vxs untrust script.vxs       retire la validation
+  vxs trusted                  liste les scripts validés
 
 options :
-  --dry-run   affiche les actions qui modifient le système sans les faire
-  -h, --help  affiche cette aide
+  --dry-run        affiche les actions qui modifient le système sans les faire
+  --require-trust  refuse les scripts jamais validés (ou VXS_REQUIRE_TRUST=1)
+  -h, --help       affiche cette aide
   -V, --version
 
-journal d'audit : $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log
-                  (Windows : %LOCALAPPDATA%\\vxs\\audit.log)";
+fichiers :
+  journal d'audit   $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log
+                    (Windows : %LOCALAPPDATA%\\vxs\\audit.log)
+  configuration     ~/.config/vxs/config.vxs (Windows : %APPDATA%\\vxs\\config.vxs),
+                    chargé au démarrage du REPL ; une fonction `prompt()` y
+                    personnalise l'invite.
+
+Dans le REPL, tapez `help` pour l'aide en français.";
+
+fn fail(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("vxs : {msg}");
+    ExitCode::from(2)
+}
+
+fn exit_code(e: &vxs::VxsError) -> ExitCode {
+    match e.kind {
+        ErrorKind::Exit(c) => ExitCode::from(c as u8),
+        ErrorKind::Interrupted => ExitCode::from(130),
+        _ => ExitCode::FAILURE,
+    }
+}
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
+    // Ctrl-C ne tue pas VXS : il interrompt l'action en cours.
+    let _ = ctrlc::set_handler(|| vxs::interpreter::INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst));
+
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match argv.first().map(String::as_str) {
+        Some("check") => return cmd_check(&argv[1..]),
+        Some("trust") => return cmd_trust(&argv[1..], true),
+        Some("untrust") => return cmd_trust(&argv[1..], false),
+        Some("trusted") => return cmd_trusted(),
+        Some("ide") => {
+            return match vxs::ide::run(argv.get(1).map(PathBuf::from)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => fail(e),
+            }
+        }
+        _ => {}
+    }
+
+    let mut args = argv.into_iter();
     let mut dry_run = false;
+    let mut require_trust = std::env::var("VXS_REQUIRE_TRUST").is_ok_and(|v| v == "1");
     let mut code: Option<String> = None;
     let mut file: Option<String> = None;
     let mut rest = Vec::new();
@@ -43,6 +89,7 @@ fn main() -> ExitCode {
         }
         match a.as_str() {
             "--dry-run" => dry_run = true,
+            "--require-trust" => require_trust = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
@@ -53,10 +100,7 @@ fn main() -> ExitCode {
             }
             "-c" => match args.next() {
                 Some(c) => code = Some(c),
-                None => {
-                    eprintln!("vxs : -c attend du code");
-                    return ExitCode::from(2);
-                }
+                None => return fail("-c attend du code"),
             },
             _ if a.starts_with('-') && a.len() > 1 => {
                 eprintln!("vxs : option inconnue {a}\n\n{USAGE}");
@@ -72,33 +116,108 @@ fn main() -> ExitCode {
     let script_name = file.clone().unwrap_or_else(|| if code.is_some() { "<-c>".into() } else { "<repl>".into() });
     match default_path() {
         Some(p) => it.audit = Some(Audit::new(p, script_name)),
-        None => {
-            eprintln!("vxs : impossible de déterminer l'emplacement du journal d'audit (définissez VXS_AUDIT_LOG)");
-            return ExitCode::from(2);
-        }
+        None => return fail("impossible de déterminer l'emplacement du journal d'audit (définissez VXS_AUDIT_LOG)"),
     }
 
     let (src, name, mode) = match (code, file) {
         (Some(c), _) => (c, "<-c>".to_string(), Mode::Interactive),
-        (None, Some(f)) => match std::fs::read_to_string(&f) {
-            Ok(s) => (s, f, Mode::Script),
-            Err(e) => {
-                eprintln!("vxs : impossible de lire {f} : {e}");
-                return ExitCode::from(2);
+        (None, Some(f)) => match std::fs::read(&f) {
+            Ok(bytes) => {
+                let verified = Store::open_default().and_then(|st| st.verify(Path::new(&f), &bytes, require_trust));
+                if let Err(e) = verified {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+                (String::from_utf8_lossy(&bytes).into_owned(), f, Mode::Script)
             }
+            Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         },
         (None, None) => return repl(it),
     };
     match it.run_source(&src, mode) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => {
-            let ErrorKind::Exit(c) = e.kind else { unreachable!() };
-            ExitCode::from(c as u8)
-        }
+        Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => exit_code(&e),
         Err(e) => {
             eprintln!("{}", e.render(&src, &name));
-            ExitCode::FAILURE
+            exit_code(&e)
         }
+    }
+}
+
+fn cmd_check(args: &[String]) -> ExitCode {
+    let json = args.first().is_some_and(|a| a == "--json");
+    let args = if json { &args[1..] } else { args };
+    if args.is_empty() || (json && args.len() != 1) {
+        return fail("usage : vxs check script.vxs…   ou   vxs check --json script.vxs");
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let home = vxs::platform::home_dir();
+    let mut errors = false;
+    for f in args {
+        let src = match std::fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("impossible de lire {f} : {e}")),
+        };
+        let report = vxs::check::check(&src, &cwd, &home, &default_resolver);
+        errors |= report.has_errors();
+        if json {
+            println!("{}", report.to_json(&src));
+        } else {
+            println!("{}", report.render(&src, f));
+        }
+    }
+    if errors { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn cmd_trust(args: &[String], add: bool) -> ExitCode {
+    let [f] = args else {
+        return fail(if add { "usage : vxs trust script.vxs" } else { "usage : vxs untrust script.vxs" });
+    };
+    let mut store = match Store::open_default() {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    if !add {
+        return match store.untrust(Path::new(f)) {
+            Ok(true) => {
+                println!("{f} n'est plus validé");
+                ExitCode::SUCCESS
+            }
+            Ok(false) => fail(format!("{f} n'était pas validé")),
+            Err(e) => fail(e),
+        };
+    }
+    let src = match std::fs::read_to_string(f) {
+        Ok(s) => s,
+        Err(e) => return fail(format!("impossible de lire {f} : {e}")),
+    };
+    let (needs, _) = vxs::permissions::extract_needs(&src);
+    match store.trust(Path::new(f)) {
+        Ok(hash) => {
+            println!("{f} validé (sha256 {})", &hash[..16]);
+            match needs {
+                Some((n, _)) => println!("permissions accordées : {n}"),
+                None => println!("aucune ligne needs: : ce script n'aura aucun droit"),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e),
+    }
+}
+
+fn cmd_trusted() -> ExitCode {
+    match Store::open_default() {
+        Ok(st) => {
+            let list = st.list();
+            if list.is_empty() {
+                println!("aucun script validé");
+            }
+            for (path, hash) in list {
+                println!("{}  {path}", &hash[..16.min(hash.len())]);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e),
     }
 }
 
@@ -162,7 +281,13 @@ fn history_path() -> Option<PathBuf> {
     Some(dir.join("history"))
 }
 
-fn prompt(it: &Interpreter) -> String {
+fn prompt(it: &mut Interpreter) -> String {
+    if let Some(r) = it.call_function("prompt", vec![]) {
+        match r {
+            Ok(v) => return v.to_string(),
+            Err(e) => eprintln!("vxs : prompt() : {e}"),
+        }
+    }
     let cwd = it.cwd();
     let shown = match cwd.strip_prefix(&it.home) {
         Ok(rel) if rel.as_os_str().is_empty() => "~".to_string(),
@@ -185,9 +310,19 @@ fn repl(mut it: Interpreter) -> ExitCode {
     if let Some(h) = &hist {
         let _ = rl.load_history(h);
     }
-    println!("VXS {} — tapez `exit` ou Ctrl-D pour quitter.", env!("CARGO_PKG_VERSION"));
+    if let Some(cfg) = vxs::platform::config_dir().map(|d| d.join("config.vxs")) {
+        if let Ok(src) = std::fs::read_to_string(&cfg) {
+            if let Err(e) = it.run_source(&src, Mode::Interactive) {
+                eprintln!("{}", e.render(&src, &cfg.display().to_string()));
+            }
+        }
+    }
+    if let Some(h) = rl.helper_mut() {
+        h.functions = it.function_names();
+    }
+    println!("VXS {} — `help` pour l'aide, `exit` ou Ctrl-D pour quitter.", env!("CARGO_PKG_VERSION"));
     loop {
-        match rl.readline(&prompt(&it)) {
+        match rl.readline(&prompt(&mut it)) {
             Ok(line) => {
                 if line.trim().is_empty() {
                     continue;
@@ -196,8 +331,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 if line.trim() == "exit" {
                     break;
                 }
+                vxs::interpreter::INTERRUPTED.store(false, std::sync::atomic::Ordering::SeqCst);
                 match it.run_source(&line, Mode::Interactive) {
                     Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => break,
+                    Err(e) if e.kind == ErrorKind::Interrupted => eprintln!("^C interrompu"),
                     Err(e) => eprintln!("{}", e.render(&line, "<repl>")),
                     Ok(()) => {}
                 }

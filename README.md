@@ -19,6 +19,7 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 À chaque envoi sur GitHub, la CI produit deux binaires (onglet **Actions**, puis le dernier run, section **Artifacts**) :
 - **`vxs-linux-x86_64`** : un binaire statique qui fonctionne sur n'importe quelle distribution Linux 64 bits, sans dépendance. Rendez-le exécutable (`chmod +x vxs`) et placez-le dans `/usr/local/bin`.
 - **`vxs-windows-x86_64`** : `vxs.exe`, à placer dans un dossier du `PATH`.
+- **`vxs-vscode`** : l'extension VS Code (`code --install-extension vxs-vscode.vsix`).
 
 ### Depuis les sources
 
@@ -31,6 +32,32 @@ cargo build --release
 ./target/release/vxs examples/02_pipeline.vxs
 ./target/release/vxs --dry-run examples/05_dry_run.vxs
 ./target/release/vxs -c 'print (1 + 2)'
+./target/release/vxs check mon_script.vxs     # vérifie sans exécuter
+./target/release/vxs ide mon_script.vxs       # petit IDE dans le terminal
+```
+
+### L'IDE intégré : `vxs ide`
+
+Un éditeur dans le terminal, sous Linux comme sous Windows (et à travers SSH) :
+- même coloration que le REPL, indentation automatique, annuler/rétablir (Ctrl-Z/Ctrl-Y) ;
+- vérification en direct : ● erreur et ▲ attention dans la marge, détail dans le panneau **Problèmes** ;
+- **F5** exécute le script, **F6** le simule (`--dry-run`), la sortie s'affiche dans le panneau **Sortie** ; Échap l'arrête ;
+- **F8** insère la ligne `needs:` proposée ; **F2** change de panneau ; **F1** affiche l'aide ;
+- Ctrl-S enregistre, Ctrl-Q quitte.
+
+### Extension VS Code
+
+Le dossier `editors/vscode` contient une extension sans dépendance : coloration, extraits (`needs`, `def`, `for`, `try`…), `vxs check` à l'enregistrement avec correction rapide pour la ligne `needs:`, boutons ▶ exécuter / simuler. Voir `editors/vscode/README.md`.
+
+### Confort du REPL
+
+- **Ctrl-C** interrompt la commande en cours (code de sortie 130 pour un script) sans quitter le REPL.
+- `help`, `help ls`, `help needs`, `help erreurs`… : l'aide en français.
+- **Fichier de configuration** `~/.config/vxs/config.vxs` (Windows : `%APPDATA%\vxs\config.vxs`), exécuté au démarrage du REPL. Il peut définir des fonctions et une invite :
+
+```vxs
+def prompt() { "$env.USER ▸ " }
+def ll(d: path) { ls $d | sort --reverse }
 ```
 
 ## La syntaxe en 6 règles
@@ -126,6 +153,15 @@ needs: fs.read ~/docs, fs.write ~/backup, proc.exec [git, gzip], net.none
 | `fs.write <chemin>` | lecture et écriture sous ce chemin |
 | `proc.exec [a, b]` | programmes externes autorisés (`*` = tous) |
 | `net.none` / `net.all` | réseau fermé (par défaut) ou ouvert pour les programmes externes |
+| `env [A, B]` | variables d'environnement transmises en plus du minimum (`*` = toutes) |
+| `time 30s` | durée maximale du script ; au-delà, tout s'arrête (même dans un `try`) |
+| `memory 512mb` | mémoire maximale de chaque programme externe (Linux) |
+
+**Environnement filtré.** Dans un script, `$env` et les programmes externes ne voient que le minimum (`PATH`, `HOME`, `LANG`, `TERM`…) et les variables déclarées avec `env`. Un jeton secret dans votre session ne fuit donc pas vers un programme qui ne l'a pas demandé.
+
+**`vxs check script.vxs`** analyse le script sans l'exécuter : variables inconnues, fonctions mal appelées, commandes introuvables, chemins ou programmes non couverts par `needs:`. Il propose la ligne `needs:` exacte. `--json` donne le même résultat pour les éditeurs.
+
+**Scripts de confiance.** `vxs trust script.vxs` enregistre l'empreinte SHA-256 du script. Ensuite, s'il est modifié, VXS refuse de l'exécuter. Avec `--require-trust` (ou `VXS_REQUIRE_TRUST=1`), seuls les scripts validés s'exécutent. `vxs trusted` les liste, `vxs untrust` en retire un.
 
 Dans un script, VXS vérifie lui-même ses commandes intégrées. Il confine en plus chaque programme externe avec **Landlock** :
 - Lecture et exécution autorisées dans les dossiers système (`/usr`, `/etc`, `/lib`…).
@@ -166,6 +202,11 @@ src/
   audit.rs        journal d'audit JSON Lines
   fsops.rs        builtins qui modifient des fichiers (mkdir, rm, cp…)
   highlight.rs    coloration syntaxique dynamique du REPL
+  check.rs        vxs check : analyse statique et needs: proposé
+  trust.rs        scripts de confiance (empreintes SHA-256)
+  help.rs         textes de la commande help
+  ide.rs          vxs ide (ratatui)
+editors/vscode/   extension VS Code
   main.rs         CLI et REPL (rustyline)
 ```
 

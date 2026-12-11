@@ -7,15 +7,19 @@
 pub mod ast;
 pub mod audit;
 pub mod builtins;
+pub mod check;
 pub mod error;
 pub mod fsops;
+pub mod help;
 pub mod highlight;
+pub mod ide;
 pub mod interpreter;
 pub mod lexer;
 pub mod parser;
 pub mod permissions;
 pub mod platform;
 pub mod sandbox;
+pub mod trust;
 pub mod value;
 
 pub use error::{ErrorKind, Result, VxsError};

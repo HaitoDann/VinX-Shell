@@ -21,6 +21,37 @@ pub enum Capability {
     ProcExec(Vec<String>),
     NetNone,
     NetAll,
+    /// Variables d'environnement transmises en plus du minimum ; `*` = toutes.
+    Env(Vec<String>),
+    /// Durée maximale du script et de chaque programme externe.
+    Time(std::time::Duration),
+    /// Mémoire maximale d'un programme externe, en octets (Linux).
+    Memory(u64),
+}
+
+/// Variables d'environnement toujours transmises aux programmes externes
+/// d'un script : le strict nécessaire pour qu'ils fonctionnent.
+pub const BASE_ENV: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TERM", "TZ", "TMPDIR", "COLORTERM", "NO_COLOR",
+    // Windows
+    "SYSTEMROOT", "WINDIR", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC",
+    "PROGRAMDATA", "PROGRAMFILES", "SYSTEMDRIVE", "USERNAME", "COMPUTERNAME", "NUMBER_OF_PROCESSORS",
+];
+
+/// Durée : `500ms`, `30s`, `5m`, `2h`, `1d`.
+pub fn parse_duration(w: &str) -> Option<std::time::Duration> {
+    let split = w.find(|c: char| !c.is_ascii_digit())?;
+    let (n, unit) = w.split_at(split);
+    let n: u64 = n.parse().ok()?;
+    let ms = match unit {
+        "ms" => n,
+        "s" => n * 1000,
+        "m" | "min" => n * 60_000,
+        "h" => n * 3_600_000,
+        "d" => n * 86_400_000,
+        _ => return None,
+    };
+    Some(std::time::Duration::from_millis(ms))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +98,31 @@ impl Policy {
         let real = resolve(path);
         let ok = self.caps.iter().any(|c| matches!(c, Capability::FsWrite(p) if real.starts_with(p)));
         if ok { Ok(()) } else { Err(denied(format!("écriture dans {} (ajoutez `fs.write …` dans needs:)", real.display()))) }
+    }
+
+    /// Une variable d'environnement est-elle visible pour ce script ?
+    pub fn env_allowed(&self, name: &str) -> bool {
+        if self.unrestricted {
+            return true;
+        }
+        let upper = name.to_ascii_uppercase();
+        BASE_ENV.contains(&upper.as_str())
+            || upper.starts_with("LC_")
+            || self.caps.iter().any(|c| matches!(c, Capability::Env(l) if l.iter().any(|v| v == "*" || v == name)))
+    }
+
+    pub fn time_limit(&self) -> Option<std::time::Duration> {
+        self.caps.iter().find_map(|c| match c {
+            Capability::Time(d) => Some(*d),
+            _ => None,
+        })
+    }
+
+    pub fn memory_limit(&self) -> Option<u64> {
+        self.caps.iter().find_map(|c| match c {
+            Capability::Memory(m) => Some(*m),
+            _ => None,
+        })
     }
 
     pub fn check_exec(&self, program: &str) -> Result<()> {
@@ -207,10 +263,26 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
             }
             "net.none" if arg.is_empty() => Capability::NetNone,
             "net.all" if arg.is_empty() => Capability::NetAll,
+            "env" => {
+                let inner = arg.strip_prefix('[').and_then(|a| a.strip_suffix(']')).unwrap_or(arg);
+                let list: Vec<String> = inner.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+                if list.is_empty() || list.iter().any(|v| v != "*" && !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+                    return Err(VxsError::new(ErrorKind::Syntax, "`env` attend des noms de variables, ex. env [AWS_PROFILE, EDITOR]"));
+                }
+                Capability::Env(list)
+            }
+            "time" => Capability::Time(
+                parse_duration(arg).ok_or_else(|| VxsError::new(ErrorKind::Syntax, "`time` attend une durée, ex. time 30s, time 5m"))?,
+            ),
+            "memory" => Capability::Memory(
+                crate::parser::parse_size(arg)
+                    .filter(|b| *b > 0)
+                    .ok_or_else(|| VxsError::new(ErrorKind::Syntax, "`memory` attend une taille, ex. memory 512mb"))?,
+            ),
             _ => {
                 return Err(VxsError::new(
                     ErrorKind::Syntax,
-                    format!("permission inconnue `{item}` (connues : fs.read, fs.write, proc.exec, net.none, net.all)"),
+                    format!("permission inconnue `{item}` (connues : fs.read, fs.write, proc.exec, net.none, net.all, env, time, memory)"),
                 ))
             }
         });
@@ -247,6 +319,25 @@ mod tests {
         assert_eq!(caps[1], Capability::FsWrite(root.join("out")));
         assert_eq!(caps[2], Capability::ProcExec(vec!["git".into(), "ls".into()]));
         assert_eq!(caps[3], Capability::NetNone);
+    }
+
+    #[test]
+    fn env_time_memory() {
+        let d = Path::new("/");
+        let caps = parse_needs("env [AWS_PROFILE, EDITOR], time 30s, memory 512mb", d, d).unwrap();
+        let p = Policy::from_caps(caps);
+        assert!(p.env_allowed("PATH") && p.env_allowed("LC_ALL") && p.env_allowed("AWS_PROFILE"));
+        assert!(!p.env_allowed("GITHUB_TOKEN"));
+        assert_eq!(p.time_limit(), Some(std::time::Duration::from_secs(30)));
+        assert_eq!(p.memory_limit(), Some(512_000_000));
+        assert!(Policy::deny_all().env_allowed("HOME"));
+        assert!(!Policy::deny_all().env_allowed("SECRET"));
+        assert!(Policy::unrestricted().env_allowed("SECRET"));
+        assert!(Policy::from_caps(parse_needs("env *", d, d).unwrap()).env_allowed("SECRET"));
+        assert!(parse_needs("time vite", d, d).is_err());
+        assert!(parse_needs("env [A-B]", d, d).is_err());
+        assert_eq!(parse_duration("500ms"), Some(std::time::Duration::from_millis(500)));
+        assert_eq!(parse_duration("2h"), Some(std::time::Duration::from_secs(7200)));
     }
 
     #[test]

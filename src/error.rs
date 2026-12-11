@@ -33,6 +33,10 @@ pub enum ErrorKind {
     Return,
     /// `exit [code]` : jamais attrapé par try/`?`.
     Exit(i32),
+    /// Ctrl-C : jamais attrapé par try/`?`.
+    Interrupted,
+    /// Limite `time` de `needs:` dépassée : jamais attrapée par try/`?`.
+    Timeout,
 }
 
 impl ErrorKind {
@@ -47,12 +51,14 @@ impl ErrorKind {
             ErrorKind::User => "script",
             ErrorKind::Return => "return",
             ErrorKind::Exit(_) => "exit",
+            ErrorKind::Interrupted => "interruption",
+            ErrorKind::Timeout => "délai",
         }
     }
 
     /// Vrai pour `return` et `exit`, qui traversent try/catch et `?`.
     pub fn is_control(self) -> bool {
-        matches!(self, ErrorKind::Return | ErrorKind::Exit(_))
+        matches!(self, ErrorKind::Return | ErrorKind::Exit(_) | ErrorKind::Interrupted | ErrorKind::Timeout)
     }
 }
 

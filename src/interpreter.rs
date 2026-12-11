@@ -20,6 +20,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Mis à vrai par le gestionnaire de Ctrl-C (installé par `main`).
+pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 struct Var {
     value: Value,
@@ -49,6 +54,8 @@ pub struct Interpreter {
     pub audit: Option<Audit>,
     /// Confine les programmes externes avec Landlock selon `policy`.
     pub sandbox: bool,
+    /// Heure limite fixée par `needs: time …`.
+    deadline: Option<Instant>,
 }
 
 /// Mode d'exécution d'un source.
@@ -78,6 +85,7 @@ impl Interpreter {
             capture_external: false,
             audit: None,
             sandbox: true,
+            deadline: None,
         }
     }
 
@@ -92,8 +100,30 @@ impl Interpreter {
             (None, Mode::Script) => self.policy = Policy::deny_all(),
             (None, Mode::Interactive) => {}
         }
+        self.refresh_env();
+        self.deadline = self.policy.time_limit().map(|d| Instant::now() + d);
         let program = parser::parse(&body)?;
         self.run(&program)
+    }
+
+    /// `$env` ne montre que les variables autorisées par la politique.
+    fn refresh_env(&mut self) {
+        let env: Vec<(String, Value)> = std::env::vars()
+            .filter(|(k, _)| self.policy.env_allowed(k))
+            .map(|(k, v)| (k, Value::String(v)))
+            .collect();
+        self.globals.insert("env".into(), Value::Record(env));
+    }
+
+    /// Vérifie Ctrl-C et la limite de temps.
+    fn checkpoint(&self) -> Result<()> {
+        if INTERRUPTED.swap(false, Ordering::SeqCst) {
+            return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
+        }
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(VxsError::new(ErrorKind::Timeout, "limite de temps de `needs: time` dépassée"));
+        }
+        Ok(())
     }
 
     pub fn run(&mut self, program: &Program) -> Result<()> {
@@ -124,6 +154,7 @@ impl Interpreter {
     }
 
     fn stmt(&mut self, s: &Stmt) -> Result<()> {
+        self.checkpoint()?;
         match s {
             Stmt::Let { name, mutable, value, .. } => {
                 let v = self.pipeline(value, true)?;
@@ -403,6 +434,11 @@ impl Interpreter {
         let program: PathBuf = if name.contains('/') { self.cwd.join(name) } else { PathBuf::from(name) };
         let mut cmd = std::process::Command::new(&program);
         cmd.args(argv).current_dir(&self.cwd);
+        if !self.policy.is_unrestricted() {
+            // environnement minimal : les secrets ne fuient pas vers les programmes
+            cmd.env_clear();
+            cmd.envs(std::env::vars().filter(|(k, _)| self.policy.env_allowed(k)));
+        }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::inherit() });
         let capture = capture || self.capture_external;
         if capture {
@@ -410,6 +446,9 @@ impl Interpreter {
         }
         if self.sandbox {
             sandbox::confine(&mut cmd, &self.policy, &self.cwd)?;
+        }
+        if let Some(limit) = self.policy.memory_limit() {
+            sandbox::limit_memory(&mut cmd, limit);
         }
         let mut child = cmd.spawn().map_err(|e| {
             let msg = if e.kind() == std::io::ErrorKind::NotFound {
@@ -425,19 +464,53 @@ impl Interpreter {
                 let _ = pipe.write_all(text.as_bytes());
             })
         });
-        let output = child.wait_with_output();
+        let reader = child.stdout.take().map(|mut out| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut out, &mut buf);
+                buf
+            })
+        });
+        // Attente active courte : permet Ctrl-C et la limite de temps.
+        // Un programme interactif (sortie non capturée) reçoit lui-même le
+        // Ctrl-C du terminal et décide quoi en faire (vim l'ignore, par ex.).
+        let mut interrupted = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {}
+                Err(e) => return Err(VxsError::new(ErrorKind::Io, e.to_string())),
+            }
+            let timeout = self.deadline.is_some_and(|d| Instant::now() >= d);
+            if INTERRUPTED.swap(false, Ordering::SeqCst) {
+                interrupted = true;
+            }
+            if timeout || (interrupted && capture) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(if timeout {
+                    VxsError::new(ErrorKind::Timeout, format!("`{name}` arrêté : limite de temps de `needs: time` dépassée"))
+                } else {
+                    VxsError::new(ErrorKind::Interrupted, format!("`{name}` interrompu (Ctrl-C)"))
+                });
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        if interrupted && !status.success() {
+            return Err(VxsError::new(ErrorKind::Interrupted, format!("`{name}` interrompu (Ctrl-C)")));
+        }
         if let Some(w) = writer {
             let _ = w.join();
         }
-        let output = output.map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
-        if !output.status.success() {
-            let code = output.status.code().map_or("signal".to_string(), |c| c.to_string());
+        let stdout = reader.map(|r| r.join().unwrap_or_default()).unwrap_or_default();
+        if !status.success() {
+            let code = status.code().map_or("signal".to_string(), |c| c.to_string());
             return Err(VxsError::new(ErrorKind::Command, format!("`{name}` a échoué (code {code})")));
         }
         if !capture {
             return Ok(Value::Nothing);
         }
-        let mut s = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut s = String::from_utf8_lossy(&stdout).into_owned();
         if s.ends_with('\n') {
             s.pop();
         }
@@ -451,6 +524,14 @@ impl Interpreter {
     /// Définit une variable globale en lecture seule (ex. `$args`).
     pub fn set_var(&mut self, name: &str, value: Value) {
         self.globals.insert(name.to_string(), value);
+    }
+
+    /// Appelle une fonction `def` par son nom (ex. `prompt` du fichier de
+    /// configuration). `None` si elle n'existe pas.
+    pub fn call_function(&mut self, name: &str, args: Vec<Value>) -> Option<Result<Value>> {
+        let f = self.functions.get(name).cloned()?;
+        let args = args.into_iter().map(|v| BArg::Val(v, Span::default())).collect();
+        Some(self.call(&f, Value::Nothing, args, f.span))
     }
 
     /// Noms des fonctions définies (pour la complétion du REPL).

@@ -10,8 +10,12 @@ name = "vxs"
 path = "src/main.rs"
 
 [dependencies]
+crossterm = "0.28"
+ctrlc = "3"
+ratatui = "0.29"
 rustyline = "14.0.0"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.8"
