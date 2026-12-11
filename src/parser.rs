@@ -41,7 +41,19 @@ pub fn classify_word(w: &str) -> Literal {
     if w == "~" || w == "." || w == ".." || w.starts_with("~/") || w.starts_with('/') || w.starts_with("./") || w.starts_with("../") {
         return Literal::Path(w.to_string());
     }
+    if cfg!(windows) && is_windows_path(w) {
+        return Literal::Path(w.to_string());
+    }
     Literal::String(w.to_string())
+}
+
+/// Chemins propres à Windows : `C:\…`, `C:/…`, `.\…`, `..\…`, `~\…`.
+pub fn is_windows_path(w: &str) -> bool {
+    let b = w.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        || w.starts_with(".\\")
+        || w.starts_with("..\\")
+        || w.starts_with("~\\")
 }
 
 /// `10kb`, `1.5mb`, `3gib`… (kb = 1000, kib = 1024).
@@ -626,6 +638,15 @@ mod tests {
         assert_eq!(classify_word("~/docs"), Literal::Path("~/docs".into()));
         assert_eq!(classify_word("-la"), Literal::String("-la".into()));
         assert_eq!(classify_word("v1.2"), Literal::String("v1.2".into()));
+    }
+
+    #[test]
+    fn windows_path_shapes() {
+        assert!(is_windows_path(r"C:\Users\ana"));
+        assert!(is_windows_path("d:/data"));
+        assert!(is_windows_path(r".\script.vxs"));
+        assert!(!is_windows_path("C:"));
+        assert!(!is_windows_path("http://x"));
     }
 
     #[test]

@@ -63,7 +63,7 @@ pub enum Mode {
 impl Interpreter {
     pub fn new(policy: Policy) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let home = crate::platform::home_dir();
         let env: Vec<(String, Value)> = std::env::vars().map(|(k, v)| (k, Value::String(v))).collect();
         Interpreter {
             scopes: vec![HashMap::new()],

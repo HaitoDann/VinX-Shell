@@ -10,10 +10,12 @@ name = "vxs"
 path = "src/main.rs"
 
 [dependencies]
-landlock = "0.4"
-libc = "0.2"
 rustyline = "14.0.0"
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"

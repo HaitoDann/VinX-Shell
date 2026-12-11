@@ -1,5 +1,6 @@
 //! Étape 3 : confinement des programmes externes par Landlock.
 //! Ces tests sont ignorés si le noyau ne fournit pas Landlock.
+#![cfg(target_os = "linux")]
 mod common;
 use common::*;
 use vxs::ErrorKind;

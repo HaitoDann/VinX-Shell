@@ -10,9 +10,50 @@
 //! - réseau : connexions et écoutes TCP interdites sauf `net.all`.
 //!
 //! Limites connues : Landlock ne filtre pas l'UDP ni les sockets Unix.
-//! Sur un noyau sans Landlock, le confinement est inactif et un
-//! avertissement est affiché (voir la commande `sandbox`).
+//! Sur un noyau sans Landlock, ou hors de Linux (Windows), le confinement
+//! est inactif et un avertissement est affiché (voir la commande `sandbox`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static WARNED: AtomicBool = AtomicBool::new(false);
+
+fn warn_once(msg: &str) {
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!("vxs : avertissement : {msg}");
+    }
+}
+
+/// État du confinement, pour la commande `sandbox` :
+/// (fichiers confinés, réseau confiné, version de Landlock).
+pub fn status() -> (bool, bool, Option<i32>) {
+    let abi = abi_version();
+    (abi.is_some(), abi.is_some_and(|v| v >= 4), abi)
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{abi_version, confine};
+
+#[cfg(not(target_os = "linux"))]
+pub fn abi_version() -> Option<i32> {
+    None
+}
+
+/// Hors de Linux : pas de confinement noyau, seulement les vérifications de VXS.
+#[cfg(not(target_os = "linux"))]
+pub fn confine(
+    _cmd: &mut std::process::Command,
+    policy: &crate::permissions::Policy,
+    _cwd: &std::path::Path,
+) -> crate::error::Result<()> {
+    if !policy.is_unrestricted() {
+        warn_once("pas de confinement noyau sur ce système : les programmes externes ne sont pas confinés");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+use super::warn_once;
 use crate::error::{ErrorKind, Result, VxsError};
 use crate::permissions::{Capability, Policy};
 use landlock::{
@@ -20,7 +61,6 @@ use landlock::{
     RulesetCreatedAttr, ABI,
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Dossiers système lisibles et exécutables par tout programme confiné.
 const SYSTEM_READ: &[&str] = &["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/run"];
@@ -31,31 +71,9 @@ const TARGET_ABI: ABI = ABI::V4;
 
 /// Version de Landlock fournie par le noyau (`None` si absent).
 pub fn abi_version() -> Option<i32> {
-    #[cfg(target_os = "linux")]
-    {
-        // LANDLOCK_CREATE_RULESET_VERSION = 1
-        let v = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
-        if v > 0 {
-            return Some(v as i32);
-        }
-    }
-    None
-}
-
-/// État du confinement, pour la commande `sandbox`.
-pub fn status() -> (bool, bool, Option<i32>) {
-    let abi = abi_version();
-    let fs = abi.is_some();
-    let net = abi.is_some_and(|v| v >= 4);
-    (fs, net, abi)
-}
-
-static WARNED: AtomicBool = AtomicBool::new(false);
-
-fn warn_once(msg: &str) {
-    if !WARNED.swap(true, Ordering::Relaxed) {
-        eprintln!("vxs : avertissement : {msg}");
-    }
+    // LANDLOCK_CREATE_RULESET_VERSION = 1
+    let v = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
+    (v > 0).then_some(v as i32)
 }
 
 fn ll_err(e: impl std::fmt::Display) -> VxsError {
@@ -111,7 +129,6 @@ pub fn confine(cmd: &mut std::process::Command, policy: &Policy, _cwd: &Path) ->
         _ => {}
     }
     let mut slot = Some(ruleset);
-    #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt;
         // Exécuté dans le processus enfant, entre fork et exec.
@@ -123,4 +140,5 @@ pub fn confine(cmd: &mut std::process::Command, policy: &Policy, _cwd: &Path) ->
         });
     }
     Ok(())
+}
 }

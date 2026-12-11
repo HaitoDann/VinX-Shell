@@ -4,6 +4,7 @@ use common::*;
 use vxs::audit::Audit;
 use vxs::{ErrorKind, Mode};
 
+#[cfg(unix)]
 fn entries(p: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(p).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
 }
@@ -54,6 +55,7 @@ fn writes_need_fs_write() {
 }
 
 #[test]
+#[cfg(unix)]
 fn dry_run_touches_nothing() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("f"), "x").unwrap();
@@ -68,6 +70,7 @@ fn dry_run_touches_nothing() {
 }
 
 #[test]
+#[cfg(unix)]
 fn audit_log_records_actions_and_denials() {
     let d = tempfile::tempdir().unwrap();
     let log = d.path().join("audit.log");

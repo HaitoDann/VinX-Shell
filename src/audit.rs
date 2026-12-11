@@ -6,7 +6,8 @@
 //! écrite, l'action n'est pas exécutée.
 //!
 //! Emplacement : `$VXS_AUDIT_LOG`, sinon `$XDG_STATE_HOME/vxs/audit.log`,
-//! sinon `~/.local/state/vxs/audit.log`.
+//! sinon `~/.local/state/vxs/audit.log` (Linux) ou `%LOCALAPPDATA%\vxs\audit.log`
+//! (Windows).
 
 use crate::error::{ErrorKind, Result, VxsError};
 use serde_json::json;
@@ -24,10 +25,7 @@ pub fn default_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("VXS_AUDIT_LOG") {
         return Some(PathBuf::from(p));
     }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(base.join("vxs").join("audit.log"))
+    Some(crate::platform::state_dir()?.join("audit.log"))
 }
 
 fn now() -> f64 {

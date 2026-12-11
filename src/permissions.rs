@@ -112,7 +112,7 @@ pub fn resolve(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     loop {
         if let Ok(c) = existing.canonicalize() {
-            let mut out = c;
+            let mut out = crate::platform::strip_verbatim(c);
             for part in rest.iter().rev() {
                 out.push(part);
             }
@@ -132,7 +132,7 @@ pub fn resolve(path: &Path) -> PathBuf {
 pub fn expand(path: &str, cwd: &Path, home: &Path) -> PathBuf {
     let p = if path == "~" {
         home.to_path_buf()
-    } else if let Some(rest) = path.strip_prefix("~/") {
+    } else if let Some(rest) = path.strip_prefix("~/").or_else(|| if cfg!(windows) { path.strip_prefix("~\\") } else { None }) {
         home.join(rest)
     } else {
         PathBuf::from(path)

@@ -67,23 +67,12 @@ pub fn default_resolver(name: &str) -> CommandKind {
         Path::new(name).is_file()
     } else {
         std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).any(|d| is_executable(&d.join(name))))
+            .map(|p| std::env::split_paths(&p).any(|d| crate::platform::find_executable(&d.join(name))))
             .unwrap_or(false)
     };
     if found { CommandKind::External } else { CommandKind::Unknown }
 }
 
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
-}
 
 /// Attribue un style à chaque morceau coloré de la ligne.
 pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span, Style)> {

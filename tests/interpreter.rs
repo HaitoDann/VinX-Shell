@@ -72,6 +72,7 @@ fn structured_pipeline() {
 }
 
 #[test]
+#[cfg(unix)]
 fn external_commands_receive_exact_arguments() {
     // l'argument dangereux reste UN argument : rien n'est exécuté
     let out = run("let f = \"a b; echo PIRATE\"\nprintf \"[%s]\\n\" $f x");
@@ -83,6 +84,7 @@ fn external_commands_receive_exact_arguments() {
 }
 
 #[test]
+#[cfg(unix)]
 fn external_failure_stops_script() {
     let e = fail("^false\nprint jamais");
     assert_eq!(e.kind, ErrorKind::Command);
@@ -100,6 +102,7 @@ fn script_without_needs_has_no_rights() {
 }
 
 #[test]
+#[cfg(unix)]
 fn needs_grants_exactly_what_is_declared() {
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir(d.path().join("docs")).unwrap();

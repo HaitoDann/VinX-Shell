@@ -27,7 +27,8 @@ options :
   -h, --help  affiche cette aide
   -V, --version
 
-journal d'audit : $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log";
+journal d'audit : $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log
+                  (Windows : %LOCALAPPDATA%\\vxs\\audit.log)";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -112,7 +113,7 @@ fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             if let Ok(rd) = std::fs::read_dir(dir) {
-                out.extend(rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+                out.extend(rd.flatten().map(|e| vxs::platform::command_name(&e.file_name().to_string_lossy())));
             }
         }
     }
@@ -156,10 +157,7 @@ impl Validator for VxsHelper {
 impl Helper for VxsHelper {}
 
 fn history_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    let dir = base.join("vxs");
+    let dir = vxs::platform::state_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("history"))
 }
