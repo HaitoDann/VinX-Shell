@@ -57,7 +57,7 @@ Le dossier `editors/vscode` contient une extension sans dépendance : coloration
 
 ```vxs
 def prompt() { "$env.USER ▸ " }
-def ll(d: path) { ls $d | sort --reverse }
+def ll(d: path) { ls $d | sort --desc }
 ```
 
 ## La syntaxe en 6 règles
@@ -216,7 +216,7 @@ editors/vscode/   extension VS Code
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
-- Les dates sont des entiers (secondes Unix, champ `modified`).
+- Les dates (champ `modified`) sont du texte « AAAA-MM-JJ HH:MM » en UTC, pas encore un vrai type date.
 - L'interpolation n'accepte que des variables.
 
 ## Windows

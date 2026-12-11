@@ -22,7 +22,7 @@ pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
 
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe", "mkdir", "rm", "cp", "mv",
-    "save", "open", "from", "to", "error", "exit", "sandbox", "help",
+    "save", "open", "from", "to", "error", "exit", "sandbox", "help", "clear", "cls",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -50,6 +50,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "exit" => exit,
         "sandbox" => sandbox,
         "help" => help,
+        "clear" | "cls" => clear,
         _ => return None,
     })
 }
@@ -100,6 +101,33 @@ fn print(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     Ok(Value::Nothing)
 }
 
+/// Date lisible « AAAA-MM-JJ HH:MM » (UTC) ; l'ordre alphabétique est l'ordre chronologique.
+pub(crate) fn format_date(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // algorithme « days from civil » de H. Hinnant, à l'envers
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+}
+
+/// `clear` : efface l'écran.
+fn clear(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    use std::io::Write;
+    let (vals, _) = split("clear", args, &[])?;
+    max_args("clear", &vals, 0)?;
+    let _ = it.out.write_all(b"\x1b[2J\x1b[3J\x1b[H");
+    let _ = it.out.flush();
+    Ok(Value::Nothing)
+}
+
 /// `ls [chemin] [--all]` : liste de records {name, type, size, modified, path}.
 fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, flags) = split("ls", args, &["all"])?;
@@ -131,11 +159,12 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs() as i64);
+        let modified = format_date(modified);
         rows.push(Value::Record(vec![
             ("name".into(), Value::String(name)),
             ("type".into(), Value::String(kind.into())),
             ("size".into(), Value::Size(meta.len())),
-            ("modified".into(), Value::Int(modified)),
+            ("modified".into(), Value::String(modified)),
             ("path".into(), Value::Path(entry.path())),
         ]));
     }
@@ -332,6 +361,13 @@ fn sandbox(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dates_are_readable() {
+        assert_eq!(super::format_date(0), "1970-01-01 00:00");
+        assert_eq!(super::format_date(1_774_521_000), "2026-03-26 10:30");
+        assert_eq!(super::format_date(951_782_400), "2000-02-29 00:00");
+    }
+
     use super::*;
     use crate::permissions::Policy;
 

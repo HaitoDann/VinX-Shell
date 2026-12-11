@@ -1,0 +1,44 @@
+# Découverte de VXS : un petit rapport sur un dossier.
+# Lancez-le avec :  vxs examples/00_decouverte.vxs
+
+# 1. Les droits du script : il peut seulement lire le dossier courant.
+needs: fs.read .
+
+# 2. Des variables
+let dossier = .
+let seuil = 1kb
+
+print "Rapport du dossier $dossier"
+print ""
+
+# 3. Une fonction : compte les éléments d'une liste
+def compter(liste: list) {
+    $liste | length
+}
+
+# 4. Un pipeline : on liste, on filtre, on trie
+let fichiers = (ls $dossier | where type == "file")
+let gros = ($fichiers | where size > $seuil | sort size --desc)
+
+let total = (compter $fichiers)
+print "Nombre de fichiers : $total"
+let n = (compter $gros)
+print "Fichiers de plus de $seuil : $n"
+print ""
+
+# 5. Une boucle et une condition
+for f in $gros {
+    if $f.size > 10kb {
+        print "  gros    $f.name"
+    } else {
+        print "  moyen   $f.name"
+    }
+}
+
+# 6. Une erreur gérée : ce fichier n'existe pas
+try {
+    open ./nexiste_pas.txt
+} catch err {
+    print ""
+    print "Erreur attrapée : $err.message"
+}

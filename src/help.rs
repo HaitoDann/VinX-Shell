@@ -3,7 +3,9 @@
 /// (nom, usage, description, exemples)
 pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("print", "print valeur…", "Affiche ses arguments séparés par un espace ; sans argument, affiche l'entrée du pipeline.", &["print \"Bonjour $nom\"", "ls . | print"]),
-    ("ls", "ls [chemin] [--all]", "Liste un dossier : une liste de records {name, type, size, modified, path}. --all inclut les fichiers cachés.", &["ls ~/docs", "ls . | where size > 1mb"]),
+    ("ls", "ls [chemin] [--all]", "Liste un dossier : une liste de records {name, type, size, modified, path} ; modified est une date « AAAA-MM-JJ HH:MM » (UTC). --all inclut les fichiers cachés.", &["ls ~/docs", "ls . | where size > 1mb"]),
+    ("clear", "clear", "Efface l'écran (cls fait la même chose).", &["clear"]),
+    ("cls", "cls", "Efface l'écran (comme clear).", &["cls"]),
     ("cd", "cd [chemin]", "Change de dossier courant (sans argument : dossier personnel).", &["cd ~/projets"]),
     ("pwd", "pwd", "Renvoie le dossier courant.", &["print (pwd)"]),
     ("where", "… | where condition", "Garde les éléments pour lesquels la condition est vraie. Un nom seul désigne un champ de l'élément.", &["ls . | where size > 1mb and type == \"file\""]),

@@ -143,6 +143,20 @@ pub fn human_size(b: u64) -> String {
     if u == 0 { format!("{b} B") } else { format!("{v:.1} {}", UNITS[u]) }
 }
 
+/// Largeur disponible pour un tableau : celle du terminal, sinon illimitée.
+fn table_width() -> usize {
+    use std::io::IsTerminal;
+    if let Ok(w) = std::env::var("VXS_TABLE_WIDTH") {
+        return w.parse().unwrap_or(usize::MAX);
+    }
+    if std::io::stdout().is_terminal() {
+        if let Ok((w, _)) = crossterm::terminal::size() {
+            return w as usize;
+        }
+    }
+    usize::MAX
+}
+
 fn render_table(rows: &[Value]) -> String {
     let mut cols: Vec<String> = Vec::new();
     for r in rows {
@@ -163,11 +177,28 @@ fn render_table(rows: &[Value]) -> String {
         .enumerate()
         .map(|(i, c)| cells.iter().map(|row| row[i].chars().count()).chain([c.chars().count()]).max().unwrap_or(0))
         .collect();
+    // Dans un terminal, on garde les colonnes qui tiennent dans la largeur.
+    let max = table_width();
+    let mut keep = cols.len();
+    let mut used = 0;
+    for (i, w) in widths.iter().enumerate() {
+        used += w + if i > 0 { 2 } else { 0 };
+        if i > 0 && used > max {
+            keep = i;
+            break;
+        }
+    }
+    let hidden: Vec<String> = cols.split_off(keep);
+    let cells: Vec<Vec<String>> = cells.into_iter().map(|mut r| { r.truncate(keep); r }).collect();
+    let widths = &widths[..keep];
     let line = |vals: &[String]| {
-        vals.iter().zip(&widths).map(|(v, w)| format!("{v:<w$}")).collect::<Vec<_>>().join("  ").trim_end().to_string()
+        vals.iter().zip(widths).map(|(v, w)| format!("{v:<w$}")).collect::<Vec<_>>().join("  ").trim_end().to_string()
     };
     let mut out = vec![line(&cols), widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("  ")];
     out.extend(cells.iter().map(|r| line(r)));
+    if !hidden.is_empty() {
+        out.push(format!("({} colonne(s) masquée(s) faute de place : {} — voir avec `select`)", hidden.len(), hidden.join(", ")));
+    }
     out.join("\n")
 }
 
