@@ -14,7 +14,15 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 
 ## Installation et utilisation
 
-Il faut Rust 1.80 ou plus récent (https://rustup.rs).
+### Sans rien compiler
+
+À chaque envoi sur GitHub, la CI produit deux binaires (onglet **Actions**, puis le dernier run, section **Artifacts**) :
+- **`vxs-linux-x86_64`** : un binaire statique qui fonctionne sur n'importe quelle distribution Linux 64 bits, sans dépendance. Rendez-le exécutable (`chmod +x vxs`) et placez-le dans `/usr/local/bin`.
+- **`vxs-windows-x86_64`** : `vxs.exe`, à placer dans un dossier du `PATH`.
+
+### Depuis les sources
+
+Il faut Rust 1.80 ou plus récent (https://rustup.rs). Les commandes sont les mêmes sous Linux et Windows.
 
 ```bash
 cargo install --path .                      # installe `vxs` dans ~/.cargo/bin
@@ -169,6 +177,14 @@ src/
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
 - Les dates sont des entiers (secondes Unix, champ `modified`).
 - L'interpolation n'accepte que des variables.
+
+## Windows
+
+VXS fonctionne sous Windows 10 et 11, avec les différences suivantes :
+- **Pas de confinement noyau.** Landlock n'existe que sous Linux. Les vérifications de `needs:` faites par VXS s'appliquent toujours, mais un programme externe autorisé n'est pas confiné, et VXS l'indique par un avertissement.
+- **Les chemins** peuvent s'écrire `C:\Users\ana`, `C:/Users/ana`, `.\script.vxs` ou `~\docs`.
+- **Les commandes internes de `cmd.exe`** (`dir`, `echo`, `type`…) ne sont pas des programmes : utilisez les builtins de VXS (`ls`, `print`, `open`).
+- Le journal et l'historique sont dans `%LOCALAPPDATA%\vxs\`.
 
 ## Licence
 
