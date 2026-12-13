@@ -29,6 +29,39 @@ pub type ModuleCheck = Box<dyn Fn(&Path, &[u8]) -> Result<()>>;
 /// Mis à vrai par le gestionnaire de Ctrl-C (installé par `main`).
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+/// Variables d'une portée. Une portée en contient très peu : une
+/// recherche linéaire est plus rapide qu'une table de hachage.
+#[derive(Clone, Default)]
+struct Scope(Vec<(String, Var)>);
+
+impl Scope {
+    fn new() -> Self {
+        Scope(Vec::new())
+    }
+    fn from<const N: usize>(vars: [(String, Var); N]) -> Self {
+        Scope(Vec::from(vars))
+    }
+    fn get(&self, name: &str) -> Option<&Var> {
+        self.0.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+    fn get_mut(&mut self, name: &str) -> Option<&mut Var> {
+        self.0
+            .iter_mut()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    }
+    fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+    fn insert(&mut self, name: String, var: Var) {
+        match self.get_mut(&name) {
+            Some(v) => *v = var,
+            None => self.0.push((name, var)),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Var {
     value: Value,
@@ -39,7 +72,7 @@ struct Var {
 const MAX_DEPTH: usize = 200;
 
 pub struct Interpreter {
-    scopes: Vec<HashMap<String, Var>>,
+    scopes: Vec<Scope>,
     /// Variables fournies par l'hôte (`$env`, `$args`), en lecture seule et
     /// visibles partout, y compris dans les fonctions.
     globals: HashMap<String, Value>,
@@ -100,7 +133,7 @@ impl Interpreter {
             .map(|(k, v)| (k, Value::String(v)))
             .collect();
         Interpreter {
-            scopes: vec![HashMap::new()],
+            scopes: vec![Scope::new()],
             globals: HashMap::from([("env".to_string(), Value::Record(env))]),
             functions: HashMap::new(),
             depth: 0,
@@ -474,7 +507,7 @@ impl Interpreter {
     }
 
     fn scoped(&mut self, stmts: &[Stmt]) -> Result<()> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(Scope::new());
         let r = self.block(stmts);
         self.scopes.pop();
         r
@@ -571,7 +604,7 @@ impl Interpreter {
                     }
                 };
                 for item in items {
-                    self.scopes.push(HashMap::from([(
+                    self.scopes.push(Scope::from([(
                         var.clone(),
                         Var {
                             value: item,
@@ -591,7 +624,7 @@ impl Interpreter {
             } => match self.scoped(body) {
                 Err(e) if !e.kind.is_control() => {
                     if let Some(h) = handler {
-                        let mut scope = HashMap::new();
+                        let mut scope = Scope::new();
                         if let Some(v) = catch_var {
                             scope.insert(
                                 v.clone(),
@@ -851,7 +884,7 @@ impl Interpreter {
         let mut out = Vec::new();
         for item in items {
             self.checkpoint()?;
-            self.scopes.push(HashMap::from([(
+            self.scopes.push(Scope::from([(
                 var.to_string(),
                 Var {
                     value: item,
@@ -894,7 +927,7 @@ impl Interpreter {
         let mut kept = Vec::new();
         for item in items {
             // `$it` (et donc `.champ` dans une sous-commande) désigne l'élément
-            self.scopes.push(HashMap::from([(
+            self.scopes.push(Scope::from([(
                 "it".to_string(),
                 Var {
                     value: item.clone(),
@@ -940,7 +973,7 @@ impl Interpreter {
                 span,
             ));
         }
-        let mut scope = HashMap::new();
+        let mut scope = Scope::new();
         let mut pos: Vec<(Value, Span)> = Vec::new();
         let mut named: HashMap<String, (Value, Span)> = HashMap::new();
         let mut it = args.into_iter();
@@ -1338,7 +1371,7 @@ impl Interpreter {
             ExprKind::Field(name) => match row {
                 Some(r) => r.get(name).map_err(at)?,
                 None => match self.lookup_var("it") {
-                    Some(it) => it.clone().get(name).map_err(at)?,
+                    Some(it) => it.get(name).map_err(at)?,
                     None => {
                         return Err(at(VxsError::new(
                             ErrorKind::Name,
@@ -1349,7 +1382,13 @@ impl Interpreter {
                     }
                 },
             },
-            ExprKind::Access(inner, field) => self.expr(inner, row)?.get(field).map_err(at)?,
+            ExprKind::Access(inner, field) => match &inner.kind {
+                // `$x.champ` : lit le champ sans copier toute la variable
+                ExprKind::Var(name) if self.lookup_var(name).is_some() => {
+                    self.lookup_var(name).unwrap().get(field).map_err(at)?
+                }
+                _ => self.expr(inner, row)?.get(field).map_err(at)?,
+            },
             ExprKind::List(items) => Value::List(
                 items
                     .iter()
@@ -1425,7 +1464,7 @@ impl Interpreter {
                 }
             }
             ExprKind::Sub(p) => {
-                self.scopes.push(HashMap::new());
+                self.scopes.push(Scope::new());
                 let r = self.pipeline(p, true);
                 self.scopes.pop();
                 r?

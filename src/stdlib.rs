@@ -135,9 +135,9 @@ fn regex(pattern: &str, span: Span) -> Result<regex::Regex> {
 }
 
 /// Nom de champ facultatif (`sum .size`) : extrait ce champ de chaque élément.
-fn field_values(cmd: &str, items: Vec<Value>, vals: &[(Value, Span)]) -> Result<Vec<Value>> {
+fn field_values(cmd: &str, items: &[Value], vals: &[(Value, Span)]) -> Result<Vec<Value>> {
     match vals.first() {
-        None => Ok(items),
+        None => Ok(items.to_vec()),
         Some((Value::String(f), s)) => {
             let f = f.strip_prefix('.').unwrap_or(f);
             items
@@ -363,7 +363,7 @@ fn total(cmd: &str, items: &[Value]) -> Result<Value> {
 fn sum(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("sum", args, &[])?;
     max_args("sum", &vals, 1)?;
-    let items = field_values("sum", list_in("sum", input)?, &vals)?;
+    let items = field_values("sum", &list_in("sum", input)?, &vals)?;
     total("sum", &items)
 }
 
@@ -371,7 +371,7 @@ fn sum(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 fn avg(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("avg", args, &[])?;
     max_args("avg", &vals, 1)?;
-    let items = field_values("avg", list_in("avg", input)?, &vals)?;
+    let items = field_values("avg", &list_in("avg", input)?, &vals)?;
     if items.is_empty() {
         return Ok(Value::Nothing);
     }
@@ -388,7 +388,7 @@ fn avg(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 fn extreme(cmd: &str, input: Value, args: Vec<BArg>, want: Ordering) -> Result<Value> {
     let (vals, _) = split(cmd, args, &[])?;
     max_args(cmd, &vals, 1)?;
-    let items = field_values(cmd, list_in(cmd, input)?, &vals)?;
+    let items = field_values(cmd, &list_in(cmd, input)?, &vals)?;
     let mut best: Option<Value> = None;
     for v in items {
         best = Some(match best {
@@ -503,7 +503,7 @@ fn uniq(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("uniq", args, &[])?;
     max_args("uniq", &vals, 1)?;
     let items = list_in("uniq", input)?;
-    let keys = field_values("uniq", items.clone(), &vals)?;
+    let keys = field_values("uniq", &items, &vals)?;
     let mut seen: Vec<Value> = Vec::new();
     let mut out = Vec::new();
     for (item, key) in items.into_iter().zip(keys) {
@@ -555,7 +555,7 @@ fn group_by(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Valu
         return Err(usage("… -> group-by .champ"));
     }
     let items = list_in("group-by", input)?;
-    let keys = field_values("group-by", items.clone(), &vals)?;
+    let keys = field_values("group-by", &items, &vals)?;
     let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
     for (item, key) in items.into_iter().zip(keys) {
         match groups.iter_mut().find(|(k, _)| k.equals(&key)) {
