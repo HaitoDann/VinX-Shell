@@ -58,6 +58,17 @@ fn exit_code(e: &vxs::VxsError) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // VXS tourne sur une pile large : des données ou un code très imbriqués
+    // ne la font pas déborder. La mémoire n'est utilisée qu'au besoin.
+    std::thread::Builder::new()
+        .name("vxs".into())
+        .stack_size(256 * 1024 * 1024)
+        .spawn(real_main)
+        .map(|h| h.join().unwrap_or(ExitCode::FAILURE))
+        .unwrap_or_else(|_| real_main())
+}
+
+fn real_main() -> ExitCode {
     // Ctrl-C ne tue pas VXS : il interrompt l'action en cours.
     let _ = ctrlc::set_handler(|| {
         vxs::interpreter::INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst)

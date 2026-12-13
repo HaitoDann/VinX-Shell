@@ -134,34 +134,74 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     let r = it.policy.check_web(&host);
     it.denied(r)?;
 
-    let send = move |_: &mut Interpreter| -> Result<Value> {
-        let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]");
-        let agent = ureq::AgentBuilder::new()
-            .timeout(timeout)
-            .try_proxy_from_env(!local)
-            .build();
-        let mut req = agent.request(&method, &url_text);
-        for (k, v) in &headers {
-            req = req.set(k, v);
-        }
-        let resp = match body {
-            None => req.call(),
-            Some(Value::String(s)) => req.send_string(&s),
-            Some(Value::Nothing) => req.call(),
-            Some(v @ (Value::Record(_) | Value::List(_))) => req
-                .set("Content-Type", "application/json")
-                .send_string(&serde_json::to_string(&v.to_json()).unwrap_or_default()),
-            Some(v) => req.send_string(&v.to_string()),
-        };
-        let resp = match resp {
-            Ok(r) => r,
-            Err(ureq::Error::Status(_, r)) => r,
-            Err(e) => {
+    let send = move |it: &mut Interpreter| -> Result<Value> {
+        // Les redirections sont suivies à la main : chaque site visité doit
+        // être autorisé dans needs (sinon un site permis pourrait renvoyer
+        // vers n'importe quel autre). Seuls GET et HEAD sont redirigés.
+        let mut url_now = url_text.clone();
+        let mut hops = 0;
+        let resp = loop {
+            let host_now = url::Url::parse(&url_now)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default();
+            let local = matches!(
+                host_now.as_str(),
+                "localhost" | "127.0.0.1" | "::1" | "[::1]"
+            );
+            let agent = ureq::AgentBuilder::new()
+                .timeout(timeout)
+                .redirects(0)
+                .try_proxy_from_env(!local)
+                .build();
+            let mut req = agent.request(&method, &url_now);
+            for (k, v) in &headers {
+                req = req.set(k, v);
+            }
+            let resp = match &body {
+                None | Some(Value::Nothing) => req.call(),
+                Some(Value::String(s)) => req.send_string(s),
+                Some(v @ (Value::Record(_) | Value::List(_))) => req
+                    .set("Content-Type", "application/json")
+                    .send_string(&serde_json::to_string(&v.to_json()).unwrap_or_default()),
+                Some(v) => req.send_string(&v.to_string()),
+            };
+            let resp = match resp {
+                Ok(r) => r,
+                Err(ureq::Error::Status(_, r)) => r,
+                Err(e) => {
+                    return Err(VxsError::new(
+                        ErrorKind::Command,
+                        format!("http {method} {url_now} : {e}"),
+                    ))
+                }
+            };
+            let redirect = matches!(resp.status(), 301 | 302 | 303 | 307 | 308)
+                && matches!(method.as_str(), "GET" | "HEAD");
+            let Some(next) = resp.header("location").filter(|_| redirect) else {
+                break resp;
+            };
+            hops += 1;
+            if hops > 5 {
                 return Err(VxsError::new(
                     ErrorKind::Command,
-                    format!("http {method} {url_text} : {e}"),
-                ))
+                    format!("http {url_text} : trop de redirections"),
+                ));
             }
+            let next = url::Url::parse(&url_now)
+                .and_then(|base| base.join(next))
+                .map_err(|e| {
+                    VxsError::new(ErrorKind::Command, format!("redirection invalide : {e}"))
+                })?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(VxsError::new(
+                    ErrorKind::Permission,
+                    format!("refusé : redirection vers {next}"),
+                ));
+            }
+            let r = it.policy.check_web(next.host_str().unwrap_or_default());
+            it.denied(r)?;
+            url_now = next.to_string();
         };
         let status = resp.status();
         let names = resp.headers_names();
@@ -251,7 +291,32 @@ fn from_sql(v: rusqlite::types::ValueRef) -> Value {
 }
 
 fn sql_err(e: rusqlite::Error) -> VxsError {
-    VxsError::new(ErrorKind::Command, format!("sqlite : {e}"))
+    let msg = e.to_string();
+    if msg.contains("not authorized") || msg.contains("authorization denied") {
+        return VxsError::new(
+            ErrorKind::Permission,
+            "refusé : `sqlite` ne travaille que sur le fichier donné (ATTACH et VACUUM INTO sont interdits)",
+        );
+    }
+    VxsError::new(ErrorKind::Command, format!("sqlite : {msg}"))
+}
+
+/// Une requête ne touche qu'au fichier autorisé : `ATTACH` (et
+/// `VACUUM INTO`, qui écrit un autre fichier) ouvriraient d'autres
+/// fichiers sans passer par `needs`.
+fn secure(conn: &mut rusqlite::Connection) -> Result<()> {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
+        // nom de fichier donné par un paramètre `?` : l'action arrive sans nom
+        AuthAction::Unknown { code, .. }
+            if code == rusqlite::ffi::SQLITE_ATTACH || code == rusqlite::ffi::SQLITE_DETACH =>
+        {
+            Authorization::Deny
+        }
+        _ => Authorization::Allow,
+    }))
+    .map_err(sql_err)
 }
 
 fn run_query(
@@ -303,11 +368,12 @@ fn sqlite(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
 
     // une requête qui ne fait que lire s'exécute sur une connexion en lecture seule
     if path.exists() {
-        let conn = rusqlite::Connection::open_with_flags(
+        let mut conn = rusqlite::Connection::open_with_flags(
             &path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(sql_err)?;
+        secure(&mut conn)?;
         let readonly = conn
             .prepare(&sql_text)
             .map_err(|e| sql_err(e).with_span(sql.1))?
@@ -325,7 +391,8 @@ fn sqlite(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
         .take(80)
         .collect();
     it.act("sqlite", &[shown(&path), first_line], move |_| {
-        let conn = rusqlite::Connection::open(&path).map_err(sql_err)?;
+        let mut conn = rusqlite::Connection::open(&path).map_err(sql_err)?;
+        secure(&mut conn)?;
         run_query(&conn, &sql_text, &params)
     })
 }
@@ -495,6 +562,24 @@ fn entries(file: &Path, kind: Kind) -> Result<Vec<(String, u64, bool, bool)>> {
     Ok(out)
 }
 
+/// Un lien déjà présent dans la destination ferait écrire ailleurs.
+fn no_link_inside(dest: &Path, rel: &Path) -> Result<()> {
+    let mut p = dest.to_path_buf();
+    for c in rel.components() {
+        p.push(c);
+        if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(VxsError::new(
+                ErrorKind::Permission,
+                format!(
+                    "refusé : {} est un lien, l'extraction écrirait ailleurs",
+                    p.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn extract(file: &Path, kind: Kind, dest: &Path, force: bool) -> Result<usize> {
     // vérifie tout avant d'écrire quoi que ce soit
     for (name, _, _, link) in entries(file, kind)? {
@@ -510,6 +595,7 @@ fn extract(file: &Path, kind: Kind, dest: &Path, force: bool) -> Result<usize> {
                 format!("refusé : chemin dangereux dans l'archive ({name})"),
             ));
         };
+        no_link_inside(dest, &rel)?;
         if !force && dest.join(&rel).is_file() {
             return Err(VxsError::new(
                 ErrorKind::Io,
@@ -521,6 +607,7 @@ fn extract(file: &Path, kind: Kind, dest: &Path, force: bool) -> Result<usize> {
     let f = std::fs::File::open(file).map_err(|e| aio(file, e))?;
     let mut count = 0;
     let mut write_entry = |rel: PathBuf, is_dir: bool, r: &mut dyn Read| -> Result<()> {
+        no_link_inside(dest, &rel)?;
         let target = dest.join(rel);
         if is_dir {
             std::fs::create_dir_all(&target).map_err(|e| aio(&target, e))?;

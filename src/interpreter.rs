@@ -805,6 +805,7 @@ impl Interpreter {
         let audits: Vec<Option<crate::audit::Audit>> = (0..workers)
             .map(|w| self.audit.as_ref().map(|a| a.for_worker(w)))
             .collect();
+        let spawn_failed = AtomicBool::new(false);
         std::thread::scope(|sc| {
             for audit in audits {
                 let (scopes, globals, functions) =
@@ -817,7 +818,10 @@ impl Interpreter {
                     &body,
                 );
                 let (items, results, next) = (&items, &results, &next);
-                sc.spawn(move || {
+                let cancel_w = cancel.clone();
+                // pile large : récursion profonde possible dans une tâche
+                let builder = std::thread::Builder::new().stack_size(64 * 1024 * 1024);
+                let spawned = builder.spawn_scoped(sc, move || {
                     let mut w = Interpreter::new(policy);
                     w.frozen_scopes = scopes.len();
                     w.scopes = scopes;
@@ -833,6 +837,7 @@ impl Interpreter {
                     w.capture_external = true;
                     w.interactive_input = false;
                     w.input = Box::new(std::io::empty());
+                    let cancel = cancel_w;
                     w.cancel = Some(cancel.clone());
                     loop {
                         let i = next.fetch_add(1, Ordering::SeqCst);
@@ -850,8 +855,18 @@ impl Interpreter {
                         *results[i].lock().unwrap() = Some((text, r));
                     }
                 });
+                if spawned.is_err() {
+                    cancel.store(true, Ordering::SeqCst);
+                    spawn_failed.store(true, Ordering::SeqCst);
+                }
             }
         });
+        if spawn_failed.load(Ordering::SeqCst) {
+            return Err(VxsError::new(
+                ErrorKind::Io,
+                "impossible de créer les tâches parallèles",
+            ));
+        }
         let mut out = Vec::new();
         let mut first_err = None;
         for slot in results {

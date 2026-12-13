@@ -26,6 +26,7 @@ pub fn parse(src: &str) -> Result<Program> {
         tokens,
         pos: 0,
         in_where: false,
+        depth: 0,
         src: src.to_string(),
     };
     p.program()
@@ -130,10 +131,15 @@ fn binop(w: &str) -> Option<(BinOp, u8)> {
     })
 }
 
+/// Profondeur maximale d'imbrication : protège la pile d'appels.
+const MAX_NESTING: usize = 128;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     in_where: bool,
+    /// Imbrication en cours (blocs, parenthèses…), bornée.
+    depth: usize,
     /// Source, pour retrouver les commentaires de documentation.
     src: String,
 }
@@ -261,6 +267,19 @@ impl Parser {
     }
 
     fn block(&mut self) -> Result<Block> {
+        self.depth += 1;
+        let r = if self.depth > MAX_NESTING {
+            self.err(format!(
+                "imbrication trop profonde (plus de {MAX_NESTING} niveaux)"
+            ))
+        } else {
+            self.block_inner()
+        };
+        self.depth -= 1;
+        r
+    }
+
+    fn block_inner(&mut self) -> Result<Block> {
         self.expect(TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
         self.skip_separators();
@@ -695,6 +714,19 @@ impl Parser {
     }
 
     fn expr_bp(&mut self, min: u8) -> Result<Expr> {
+        self.depth += 1;
+        let r = if self.depth > MAX_NESTING {
+            self.err(format!(
+                "imbrication trop profonde (plus de {MAX_NESTING} niveaux)"
+            ))
+        } else {
+            self.expr_bp_inner(min)
+        };
+        self.depth -= 1;
+        r
+    }
+
+    fn expr_bp_inner(&mut self, min: u8) -> Result<Expr> {
         let mut lhs = self.unary()?;
         while let TokenKind::Word(w) = self.kind() {
             let Some((op, prec)) = binop(w) else { break };
@@ -711,6 +743,19 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Expr> {
+        self.depth += 1;
+        let r = if self.depth > MAX_NESTING {
+            self.err(format!(
+                "imbrication trop profonde (plus de {MAX_NESTING} niveaux)"
+            ))
+        } else {
+            self.unary_inner()
+        };
+        self.depth -= 1;
+        r
+    }
+
+    fn unary_inner(&mut self) -> Result<Expr> {
         let tok = self.peek().clone();
         let op = match &tok.kind {
             TokenKind::Word(w) if w == "not" => UnOp::Not,

@@ -105,14 +105,22 @@ impl VxsError {
     pub fn render(&self, source: &str, file: &str) -> String {
         let head = format!("erreur de {} : {}", self.kind.label(), self.message);
         let Some(span) = self.span else { return head };
-        let start = span.start.min(source.len());
+        // une position au milieu d'un caractère (é, emoji…) est ramenée à son début
+        let floor = |mut i: usize| {
+            i = i.min(source.len());
+            while !source.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let start = floor(span.start);
         let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
         let line_end = source[start..]
             .find('\n')
             .map_or(source.len(), |i| start + i);
         let line_no = source[..start].matches('\n').count() + 1;
         let col = source[line_start..start].chars().count();
-        let width = source[start..span.end.clamp(start, line_end)]
+        let width = source[start..floor(span.end).clamp(start, line_end)]
             .chars()
             .count()
             .max(1);

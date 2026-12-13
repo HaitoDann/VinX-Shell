@@ -90,6 +90,18 @@ pub fn default_resolver(name: &str) -> CommandKind {
 
 /// Attribue un style à chaque morceau coloré de la ligne.
 pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span, Style)> {
+    let mut spans = classify_raw(line, resolve);
+    // une zone qui couperait un caractère (é, emoji…) n'est pas colorée
+    spans.retain(|(s, _)| {
+        s.start <= s.end
+            && s.end <= line.len()
+            && line.is_char_boundary(s.start)
+            && line.is_char_boundary(s.end)
+    });
+    spans
+}
+
+fn classify_raw(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span, Style)> {
     let mut out = Vec::new();
     let mut at_command = true;
     let mut after_let = false;
