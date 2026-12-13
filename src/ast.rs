@@ -44,7 +44,7 @@ pub enum Stmt {
         span: Span,
     },
     /// `def nom(a, b: int) { … }`
-    Def(std::rc::Rc<FnDef>),
+    Def(std::sync::Arc<FnDef>),
     Return {
         value: Option<Pipeline>,
         span: Span,
@@ -110,6 +110,8 @@ pub enum Element {
     /// élément (`$it` par défaut) et renvoie la liste des résultats.
     Each {
         var: Option<String>,
+        /// `each --parallel [n]` : Some(n), 0 = automatique.
+        parallel: Option<usize>,
         body: Block,
         span: Span,
     },

@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Vérifie un module (chemin, contenu) avant son chargement.
@@ -29,6 +29,7 @@ pub type ModuleCheck = Box<dyn Fn(&Path, &[u8]) -> Result<()>>;
 /// Mis à vrai par le gestionnaire de Ctrl-C (installé par `main`).
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+#[derive(Clone)]
 struct Var {
     value: Value,
     mutable: bool,
@@ -42,7 +43,7 @@ pub struct Interpreter {
     /// Variables fournies par l'hôte (`$env`, `$args`), en lecture seule et
     /// visibles partout, y compris dans les fonctions.
     globals: HashMap<String, Value>,
-    functions: HashMap<String, Rc<FnDef>>,
+    functions: HashMap<String, Arc<FnDef>>,
     depth: usize,
     pub policy: Policy,
     pub dry_run: bool,
@@ -72,6 +73,10 @@ pub struct Interpreter {
     loading: Vec<PathBuf>,
     /// Fichier d'où vient chaque fonction importée.
     fn_origin: HashMap<String, PathBuf>,
+    /// Arrêt demandé aux autres tâches quand une tâche parallèle échoue.
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Nombre de portées copiées dans une tâche parallèle (non modifiables).
+    frozen_scopes: usize,
     /// Entrée des questions (`input`, `confirm`, `choose`), remplaçable en test.
     pub input: Box<dyn std::io::BufRead>,
     /// Vrai si `input` est le vrai clavier (saisie masquée possible).
@@ -115,6 +120,8 @@ impl Interpreter {
             loaded: HashSet::new(),
             loading: Vec::new(),
             fn_origin: HashMap::new(),
+            cancel: None,
+            frozen_scopes: 0,
             input: Box::new(std::io::BufReader::new(std::io::stdin())),
             interactive_input: true,
         }
@@ -423,6 +430,18 @@ impl Interpreter {
 
     /// Vérifie Ctrl-C et la limite de temps.
     fn checkpoint(&self) -> Result<()> {
+        if let Some(c) = &self.cancel {
+            if INTERRUPTED.load(Ordering::SeqCst) {
+                c.store(true, Ordering::SeqCst);
+                return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
+            }
+            if c.load(Ordering::SeqCst) {
+                return Err(VxsError::new(
+                    ErrorKind::Interrupted,
+                    "arrêtée : une autre tâche a échoué",
+                ));
+            }
+        }
         if INTERRUPTED.swap(false, Ordering::SeqCst) {
             return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
         }
@@ -492,6 +511,16 @@ impl Interpreter {
             }
             Stmt::Assign { name, value, span } => {
                 let v = self.pipeline(value, true)?;
+                let frozen = self.frozen_scopes;
+                if let Some(i) = self.scopes.iter().rposition(|s| s.contains_key(name)) {
+                    if i < frozen {
+                        return Err(VxsError::at(
+                            ErrorKind::Name,
+                            format!("`{name}` ne peut pas être modifiée dans `each --parallel` : renvoyez plutôt une valeur depuis le bloc"),
+                            *span,
+                        ));
+                    }
+                }
                 let var = self
                     .scopes
                     .iter_mut()
@@ -530,14 +559,16 @@ impl Interpreter {
             } => {
                 let items = match self.expr(iter, None)? {
                     Value::List(items) => items,
-                    other => return Err(VxsError::at(
-                        ErrorKind::Type,
-                        format!(
+                    other => {
+                        return Err(VxsError::at(
+                            ErrorKind::Type,
+                            format!(
                             "`for` attend une liste, reçu {} (pour du texte, utilisez `| lines`)",
                             other.type_name()
                         ),
-                        iter.span,
-                    )),
+                            iter.span,
+                        ))
+                    }
                 };
                 for item in items {
                     self.scopes.push(HashMap::from([(
@@ -661,13 +692,151 @@ impl Interpreter {
                     self.expr(e, None)?
                 }
                 Element::Where { cond, span } => self.filter(input, cond, *span)?,
-                Element::Each { var, body, span } => {
-                    self.each(input, var.as_deref().unwrap_or("it"), body, *span)?
-                }
+                Element::Each {
+                    var,
+                    parallel: None,
+                    body,
+                    span,
+                } => self.each(input, var.as_deref().unwrap_or("it"), body, *span)?,
+                Element::Each {
+                    var,
+                    parallel: Some(n),
+                    body,
+                    ..
+                } => self.par_each(input, var.as_deref().unwrap_or("it"), body, *n)?,
                 Element::Command(c) => self.command(c, input, capture || !last)?,
             };
         }
         Ok(input)
+    }
+
+    /// `each --parallel [n] { … }` : comme `each`, mais les éléments sont
+    /// traités par `n` tâches en même temps (par défaut : nombre de cœurs).
+    /// Chaque tâche a sa propre copie des variables (lecture seule de fait) ;
+    /// les affichages et résultats sont rendus dans l'ordre des éléments.
+    /// À la première erreur, les autres tâches s'arrêtent et l'erreur
+    /// (celle du premier élément en échec) remonte comme pour `each`.
+    fn par_each(&mut self, input: Value, var: &str, body: &[Stmt], n: usize) -> Result<Value> {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Mutex;
+        let items = match input {
+            Value::List(items) => items,
+            Value::Nothing => vec![],
+            one => vec![one],
+        };
+        let workers = if n == 0 {
+            std::thread::available_parallelism().map_or(4, |n| n.get())
+        } else {
+            n
+        }
+        .min(items.len().max(1));
+        // état copié dans chaque tâche
+        let scopes = self.scopes.clone();
+        let globals = self.globals.clone();
+        let functions = self.functions.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let total = items.len();
+        let items: Vec<Mutex<Option<Value>>> =
+            items.into_iter().map(|v| Mutex::new(Some(v))).collect();
+        type Slot = Option<(Vec<u8>, Result<Value>)>;
+        let results: Vec<Mutex<Slot>> = (0..total).map(|_| Mutex::new(None)).collect();
+        let body: Vec<Stmt> = body.to_vec();
+        let (policy, dry_run, cwd, home, sandbox, deadline, depth) = (
+            self.policy.clone(),
+            self.dry_run,
+            self.cwd.clone(),
+            self.home.clone(),
+            self.sandbox,
+            self.deadline,
+            self.depth,
+        );
+        let audits: Vec<Option<crate::audit::Audit>> = (0..workers)
+            .map(|w| self.audit.as_ref().map(|a| a.for_worker(w)))
+            .collect();
+        std::thread::scope(|sc| {
+            for audit in audits {
+                let (scopes, globals, functions) =
+                    (scopes.clone(), globals.clone(), functions.clone());
+                let (policy, cwd, home, cancel, body) = (
+                    policy.clone(),
+                    cwd.clone(),
+                    home.clone(),
+                    cancel.clone(),
+                    &body,
+                );
+                let (items, results, next) = (&items, &results, &next);
+                sc.spawn(move || {
+                    let mut w = Interpreter::new(policy);
+                    w.frozen_scopes = scopes.len();
+                    w.scopes = scopes;
+                    w.globals = globals;
+                    w.functions = functions;
+                    w.dry_run = dry_run;
+                    w.cwd = cwd;
+                    w.home = home;
+                    w.sandbox = sandbox;
+                    w.deadline = deadline;
+                    w.depth = depth;
+                    w.audit = audit;
+                    w.capture_external = true;
+                    w.interactive_input = false;
+                    w.input = Box::new(std::io::empty());
+                    w.cancel = Some(cancel.clone());
+                    loop {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        if i >= total || cancel.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let item = items[i].lock().unwrap().take().unwrap_or(Value::Nothing);
+                        let buf = SharedBuf::default();
+                        w.out = Box::new(buf.clone());
+                        let r = w.each(item, var, body, Span::new(0, 0));
+                        if r.is_err() {
+                            cancel.store(true, Ordering::SeqCst);
+                        }
+                        let text = std::mem::take(&mut *buf.0.lock().unwrap());
+                        *results[i].lock().unwrap() = Some((text, r));
+                    }
+                });
+            }
+        });
+        let mut out = Vec::new();
+        let mut first_err = None;
+        for slot in results {
+            let Some((text, r)) = slot.into_inner().unwrap() else {
+                continue;
+            };
+            if first_err.is_none() {
+                self.out
+                    .write_all(&text)
+                    .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+            }
+            match r {
+                Ok(Value::Nothing) => {}
+                Ok(Value::List(v)) => out.extend(v),
+                Ok(v) => out.push(v),
+                // une tâche arrêtée par l'échec d'une autre n'est pas l'erreur à signaler
+                Err(e) if e.message.starts_with("arrêtée :") => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        if INTERRUPTED.swap(false, Ordering::SeqCst) {
+            return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
+        }
+        self.checkpoint()?;
+        Ok(if out.is_empty() {
+            Value::Nothing
+        } else {
+            Value::List(out)
+        })
     }
 
     /// `each { … }` : le bloc pour chaque élément ; renvoie les résultats
@@ -1401,5 +1570,18 @@ pub fn quote(s: &str) -> String {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Tampon de sortie d'une tâche parallèle.
+#[derive(Clone, Default)]
+struct SharedBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+impl Write for SharedBuf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }

@@ -422,7 +422,7 @@ impl Parser {
             let body = self.block()?;
             let end = self.prev_end();
             let doc = doc_above(&self.src, start.start);
-            return Ok(Stmt::Def(std::rc::Rc::new(FnDef {
+            return Ok(Stmt::Def(std::sync::Arc::new(FnDef {
                 name,
                 params,
                 doc,
@@ -571,6 +571,21 @@ impl Parser {
             }
             TokenKind::Word(w) if w == "each" => {
                 self.next();
+                let mut parallel = None;
+                if matches!(self.kind(), TokenKind::Word(f) if f == "--parallel") {
+                    self.next();
+                    parallel = Some(0);
+                    if let TokenKind::Word(n) = self.kind() {
+                        if let Ok(n) = n.parse::<usize>() {
+                            if n == 0 {
+                                return self
+                                    .err("--parallel attend un nombre de tâches ≥ 1".to_string());
+                            }
+                            parallel = Some(n);
+                            self.next();
+                        }
+                    }
+                }
                 let var = match self.kind() {
                     TokenKind::LBrace => None,
                     _ => Some(self.ident("nom de variable ou `{` après each")?.0),
@@ -579,6 +594,7 @@ impl Parser {
                 let end = self.prev_end();
                 Ok(Element::Each {
                     var,
+                    parallel,
                     body,
                     span: tok.span.to(Span::new(end, end)),
                 })

@@ -219,6 +219,17 @@ Ces commandes ne touchent pas au système : elles ne demandent aucune permission
 
 Voir `examples/12_web_et_donnees.vxs`.
 
+### En parallèle
+
+`each --parallel` traite plusieurs éléments en même temps (un par cœur, ou `--parallel 4` pour en fixer le nombre) :
+
+```
+ls *.jpg -> each --parallel { ^convert $it.name -resize 50% ("petit-" + $it.name) }
+$sites -> each --parallel 8 url { http get $url --full -> select .status }
+```
+
+Les affichages et les résultats gardent l'ordre de la liste. La première erreur arrête les autres tâches. Une variable extérieure ne peut pas être modifiée dans le bloc : on renvoie une valeur à la place. Permissions, `--dry-run` et journal d'audit s'appliquent à chaque tâche.
+
 ### Programmes externes
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
@@ -311,7 +322,6 @@ editors/vscode/   extension VS Code
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
 - L'interpolation n'accepte que des variables.
-- Pas encore d'exécution en parallèle.
 - `http` n'utilise pas `NO_PROXY`.
 
 ## Windows

@@ -19,6 +19,8 @@ pub struct Audit {
     path: PathBuf,
     script: String,
     counter: u64,
+    /// Préfixe des identifiants (tâches parallèles).
+    tag: String,
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -40,6 +42,17 @@ impl Audit {
             path,
             script: script.into(),
             counter: 0,
+            tag: String::new(),
+        }
+    }
+
+    /// Copie pour une tâche parallèle, avec ses propres identifiants.
+    pub fn for_worker(&self, n: usize) -> Audit {
+        Audit {
+            path: self.path.clone(),
+            script: self.script.clone(),
+            counter: 0,
+            tag: format!("{}p{n}.", self.tag),
         }
     }
 
@@ -81,7 +94,7 @@ impl Audit {
         cwd: &std::path::Path,
     ) -> Result<String> {
         self.counter += 1;
-        let id = format!("{}-{}", std::process::id(), self.counter);
+        let id = format!("{}-{}{}", std::process::id(), self.tag, self.counter);
         self.write(json!({
             "ts": now(), "id": id, "phase": "start", "script": self.script,
             "action": action, "args": args, "cwd": cwd.to_string_lossy(),

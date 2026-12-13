@@ -2,7 +2,7 @@
 
 /// (nom, usage, description, exemples)
 pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
-    ("each", "… -> each [nom] { … }", "Exécute le bloc pour chaque élément ($it, ou le nom choisi) ; renvoie la liste des résultats.", &["ls . -> each { print .name }", "[1, 2, 3] -> each n { $n * 2 }"]),
+    ("each", "… -> each [--parallel [n]] [nom] { … }", "Exécute le bloc pour chaque élément ($it, ou le nom choisi) ; renvoie la liste des résultats. Avec --parallel, n éléments sont traités en même temps (par défaut : un par cœur) ; affichages et résultats restent dans l'ordre, la première erreur arrête tout, et les variables extérieures ne peuvent pas être modifiées.", &["ls . -> each { print .name }", "[1, 2, 3] -> each n { $n * 2 }", "$sites -> each --parallel 4 { http get $it }"]),
     ("print", "print valeur…", "Affiche ses arguments séparés par un espace ; sans argument, affiche l'entrée du pipeline.", &["print \"Bonjour $nom\"", "ls . -> print"]),
     ("ls", "ls [chemin] [--all]", "Liste un dossier : une liste de records {name, type, size, modified, path} ; modified est une date (heure locale). --all inclut les fichiers cachés.", &["ls ~/docs", "ls . -> where .size > 1mb"]),
     ("clear", "clear", "Efface l'écran (cls fait la même chose).", &["clear"]),
