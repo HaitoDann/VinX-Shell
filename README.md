@@ -234,6 +234,8 @@ Les affichages et les résultats gardent l'ordre de la liste. La première erreu
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
 - `-> lines` transforme ce texte en liste.
+- Des programmes qui se suivent (`^seq 1 1000000 -> ^grep 7 -> ^wc -l`) sont reliés directement par des tubes du système. Les données circulent en continu, sans être gardées en mémoire. Si l'un d'eux échoue, c'est une erreur (comme `set -o pipefail` en bash).
+- Dans le REPL, Tab complète les commandes (y compris après `->`), les chemins, les `$variables` et les `--options` des commandes intégrées.
 - Conversion des valeurs passées en argument : un `path` devient un chemin absolu, un `size` un nombre d'octets. Une liste ou un record provoque une erreur.
 
 ## Permissions et confinement
@@ -320,7 +322,8 @@ editors/vscode/   extension VS Code
 - Landlock ne filtre ni l'UDP (donc les requêtes DNS) ni les sockets Unix.
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
-- Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
+- Pas de contrôle des tâches (Ctrl-Z, `bg`, `fg`).
+- Sous Windows, dans `^a -> ^b`, un programme qui écrit encore alors que le suivant a fini de lire est compté comme un échec.
 - L'interpolation n'accepte que des variables.
 - `http` n'utilise pas `NO_PROXY`.
 

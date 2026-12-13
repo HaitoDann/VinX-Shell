@@ -711,11 +711,29 @@ impl Interpreter {
     fn pipeline_inner(&mut self, p: &Pipeline, capture: bool) -> Result<Value> {
         let mut input = Value::Nothing;
         let n = p.elements.len();
-        for (i, el) in p.elements.iter().enumerate() {
+        let mut i = 0;
+        while i < n {
+            let el = &p.elements[i];
             let last = i == n - 1;
+            // programmes externes qui se suivent : reliés par des tubes
+            if self.is_external(el) && i + 1 < n && self.is_external(&p.elements[i + 1]) {
+                let mut j = i;
+                let mut cmds = Vec::new();
+                while j < n && self.is_external(&p.elements[j]) {
+                    if let Element::Command(c) = &p.elements[j] {
+                        cmds.push(c);
+                    }
+                    j += 1;
+                }
+                input = self.external_chain(&cmds, input, capture || j < n)?;
+                i = j;
+                continue;
+            }
+            let first = i == 0;
+            i += 1;
             input = match el {
                 Element::Expr(e) => {
-                    if i > 0 {
+                    if !first {
                         return Err(VxsError::at(
                             ErrorKind::Syntax,
                             "une valeur ne peut pas recevoir l'entrée d'un pipeline",
@@ -1136,7 +1154,10 @@ impl Interpreter {
     ) -> Result<Value> {
         if self.dry_run {
             let shown: Vec<String> = std::iter::once(action.to_string())
-                .chain(args.iter().map(|a| quote(a)))
+                .chain(
+                    args.iter()
+                        .map(|a| if a == "|" { a.clone() } else { quote(a) }),
+                )
                 .collect();
             self.emit(&format!("[DRY] {}", shown.join(" ")))?;
             return Ok(Value::Nothing);
@@ -1184,6 +1205,217 @@ impl Interpreter {
         })
     }
 
+    /// Programme prêt à lancer : environnement filtré, confinement, mémoire.
+    fn prepare_command(&self, program: &Path, argv: &[String]) -> Result<std::process::Command> {
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(argv).current_dir(&self.cwd);
+        if !self.policy.is_unrestricted() {
+            // environnement minimal : les secrets ne fuient pas vers les programmes
+            cmd.env_clear();
+            cmd.envs(std::env::vars().filter(|(k, _)| self.policy.env_allowed(k)));
+        }
+        if self.sandbox {
+            sandbox::confine(&mut cmd, &self.policy, &self.cwd)?;
+        }
+        if let Some(limit) = self.policy.memory_limit() {
+            sandbox::limit_memory(&mut cmd, limit);
+        }
+        Ok(cmd)
+    }
+
+    fn program_path(&self, name: &str) -> PathBuf {
+        if name.contains('/') {
+            self.cwd.join(name)
+        } else {
+            PathBuf::from(name)
+        }
+    }
+
+    /// Vrai si la commande lance un programme externe.
+    fn is_external(&self, el: &Element) -> bool {
+        match el {
+            Element::Command(c) => {
+                c.external
+                    || (!self.functions.contains_key(&c.name)
+                        && builtins::lookup(&c.name).is_none())
+            }
+            _ => false,
+        }
+    }
+
+    /// `^a -> ^b -> ^c` : les programmes sont reliés directement par des
+    /// tubes du système, sans tout garder en mémoire (flux continu,
+    /// `tail -f` compris). Comme `set -o pipefail` : un échec de l'un
+    /// d'eux est une erreur (sauf un programme arrêté parce que le suivant
+    /// a fini de lire, ex. `^yes -> ^head`).
+    fn external_chain(&mut self, cmds: &[&Command], input: Value, capture: bool) -> Result<Value> {
+        let mut stages = Vec::new();
+        for c in cmds {
+            self.check_exec(&c.name).map_err(|e| e.with_span(c.span))?;
+            let mut argv = Vec::new();
+            for a in &c.args {
+                argv.push(match a {
+                    Arg::Positional(e) => {
+                        let v = self.expr(e, None)?;
+                        v.to_arg().map_err(|err| err.with_span(e.span))?
+                    }
+                    Arg::Flag { name, .. } => format!("--{name}"),
+                });
+            }
+            stages.push((c.name.clone(), argv, c.span));
+        }
+        let stdin_text = input.to_stdin()?;
+        let has_input = input != Value::Nothing;
+        let mut logged: Vec<String> = Vec::new();
+        for (i, (name, argv, _)) in stages.iter().enumerate() {
+            if i > 0 {
+                logged.push("|".into());
+            }
+            logged.push(name.clone());
+            logged.extend(argv.iter().cloned());
+        }
+        let action = if self.dry_run {
+            logged.remove(0)
+        } else {
+            "exec".to_string()
+        };
+        let span = cmds[0].span.to(cmds[cmds.len() - 1].span);
+        self.act(&action, &logged, move |it| {
+            it.spawn_chain(&stages, has_input.then_some(stdin_text), capture)
+        })
+        .map_err(|e| e.with_span(span))
+    }
+
+    fn spawn_chain(
+        &mut self,
+        stages: &[(String, Vec<String>, Span)],
+        stdin: Option<String>,
+        capture: bool,
+    ) -> Result<Value> {
+        let capture = capture || self.capture_external;
+        let mut children: Vec<(String, std::process::Child, Span)> = Vec::new();
+        let kill_all = |children: &mut Vec<(String, std::process::Child, Span)>| {
+            for (_, c, _) in children.iter_mut() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        };
+        let mut prev_out: Option<std::process::ChildStdout> = None;
+        let n = stages.len();
+        for (i, (name, argv, span)) in stages.iter().enumerate() {
+            let mut cmd = self.prepare_command(&self.program_path(name), argv)?;
+            match prev_out.take() {
+                Some(out) => {
+                    cmd.stdin(Stdio::from(out));
+                }
+                None if stdin.is_some() => {
+                    cmd.stdin(Stdio::piped());
+                }
+                None => {
+                    cmd.stdin(Stdio::inherit());
+                }
+            }
+            if i + 1 < n || capture {
+                cmd.stdout(Stdio::piped());
+            }
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    kill_all(&mut children);
+                    let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                        format!("commande introuvable : `{name}`")
+                    } else {
+                        format!("impossible de lancer `{name}` : {e}")
+                    };
+                    return Err(VxsError::at(ErrorKind::Command, msg, *span));
+                }
+            };
+            if i + 1 < n {
+                prev_out = child.stdout.take();
+            }
+            children.push((name.clone(), child, *span));
+        }
+        let writer = stdin.map(|text| {
+            let mut pipe = children[0].1.stdin.take().expect("stdin piped");
+            std::thread::spawn(move || {
+                let _ = pipe.write_all(text.as_bytes());
+            })
+        });
+        let reader = children[n - 1].1.stdout.take().map(|mut out| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut out, &mut buf);
+                buf
+            })
+        });
+        let mut statuses: Vec<Option<std::process::ExitStatus>> = vec![None; n];
+        let mut pause = Duration::from_micros(20);
+        let mut interrupted = false;
+        while statuses.iter().any(|s| s.is_none()) {
+            for (i, (_, c, _)) in children.iter_mut().enumerate() {
+                if statuses[i].is_none() {
+                    statuses[i] = c
+                        .try_wait()
+                        .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+                }
+            }
+            if statuses.iter().all(|s| s.is_some()) {
+                break;
+            }
+            let timeout = self.deadline.is_some_and(|d| Instant::now() >= d);
+            if INTERRUPTED.swap(false, Ordering::SeqCst) {
+                interrupted = true;
+            }
+            if timeout || (interrupted && capture) {
+                kill_all(&mut children);
+                return Err(if timeout {
+                    VxsError::new(
+                        ErrorKind::Timeout,
+                        "programmes arrêtés : limite de temps de `time` (needs) dépassée",
+                    )
+                } else {
+                    VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)")
+                });
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(5));
+        }
+        if let Some(w) = writer {
+            let _ = w.join();
+        }
+        let stdout = reader
+            .map(|r| r.join().unwrap_or_default())
+            .unwrap_or_default();
+        if interrupted {
+            return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
+        }
+        for (i, ((name, _, span), st)) in children
+            .iter()
+            .map(|(a, _, c)| (a, (), c))
+            .zip(statuses.iter())
+            .enumerate()
+        {
+            let st = st.expect("terminé");
+            if st.success() || (i + 1 < n && killed_by_sigpipe(&st)) {
+                continue;
+            }
+            let code = st.code().map_or("signal".to_string(), |c| c.to_string());
+            return Err(VxsError::at(
+                ErrorKind::Command,
+                format!("`{name}` a échoué (code {code})"),
+                *span,
+            ));
+        }
+        if !capture {
+            return Ok(Value::Nothing);
+        }
+        let mut s = String::from_utf8_lossy(&stdout).into_owned();
+        if s.ends_with('\n') {
+            s.pop();
+        }
+        Ok(Value::String(s))
+    }
+
     fn spawn(
         &mut self,
         name: &str,
@@ -1191,18 +1423,8 @@ impl Interpreter {
         stdin: Option<String>,
         capture: bool,
     ) -> Result<Value> {
-        let program: PathBuf = if name.contains('/') {
-            self.cwd.join(name)
-        } else {
-            PathBuf::from(name)
-        };
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(argv).current_dir(&self.cwd);
-        if !self.policy.is_unrestricted() {
-            // environnement minimal : les secrets ne fuient pas vers les programmes
-            cmd.env_clear();
-            cmd.envs(std::env::vars().filter(|(k, _)| self.policy.env_allowed(k)));
-        }
+        let program = self.program_path(name);
+        let mut cmd = self.prepare_command(&program, argv)?;
         cmd.stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -1211,12 +1433,6 @@ impl Interpreter {
         let capture = capture || self.capture_external;
         if capture {
             cmd.stdout(Stdio::piped());
-        }
-        if self.sandbox {
-            sandbox::confine(&mut cmd, &self.policy, &self.cwd)?;
-        }
-        if let Some(limit) = self.policy.memory_limit() {
-            sandbox::limit_memory(&mut cmd, limit);
         }
         let mut child = cmd.spawn().map_err(|e| {
             let msg = if e.kind() == std::io::ErrorKind::NotFound {
@@ -1330,6 +1546,19 @@ impl Interpreter {
     }
 
     /// Noms des fonctions définies (pour la complétion du REPL).
+    /// Noms des variables visibles (pour la complétion).
+    pub fn var_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.0.iter().map(|(k, _)| k.clone()))
+            .chain(self.globals.keys().cloned())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn function_names(&self) -> Vec<String> {
         self.functions.keys().cloned().collect()
     }
@@ -1633,5 +1862,19 @@ impl Write for SharedBuf {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+/// Programme arrêté parce que le suivant a cessé de lire (SIGPIPE).
+fn killed_by_sigpipe(st: &std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        st.signal() == Some(13)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = st;
+        false
     }
 }

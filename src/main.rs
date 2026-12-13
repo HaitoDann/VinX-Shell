@@ -266,6 +266,31 @@ fn cmd_trusted() -> ExitCode {
 struct VxsHelper {
     files: FilenameCompleter,
     functions: Vec<String>,
+    vars: Vec<String>,
+}
+
+/// Options connues d'une commande intégrée, tirées de son aide.
+fn option_candidates(command: &str, prefix: &str) -> Vec<String> {
+    let Some((_, usage, _, _)) = vxs::help::COMMANDS.iter().find(|(n, ..)| *n == command) else {
+        return vec![];
+    };
+    let mut out: Vec<String> = usage
+        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .filter(|w| w.starts_with("--") && w.len() > 2 && w.starts_with(prefix))
+        .map(|w| w.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn pairs(c: Vec<String>) -> Vec<Pair> {
+    c.into_iter()
+        .map(|s| Pair {
+            display: s.clone(),
+            replacement: s,
+        })
+        .collect()
 }
 
 /// Commandes connues : builtins, fonctions, programmes du PATH.
@@ -304,8 +329,36 @@ impl Completer for VxsHelper {
             .map_or(0, |i| i + 1);
         let word = &before[start..];
         let prev = before[..start].trim_end();
-        let command_pos =
-            prev.is_empty() || prev.ends_with(['|', ';', '{', '(']) || prev.ends_with(" =");
+        let command_pos = prev.is_empty()
+            || prev.ends_with(['|', ';', '{', '('])
+            || prev.ends_with(" =")
+            || prev.ends_with("->");
+        if let Some(name) = word.strip_prefix('$') {
+            let c = self
+                .vars
+                .iter()
+                .filter(|v| v.starts_with(name))
+                .map(|v| format!("${v}"))
+                .collect();
+            return Ok((start, pairs(c)));
+        }
+        if word.starts_with("--") {
+            // la commande du segment en cours : premier mot après le dernier séparateur
+            let seg_start = before[..start]
+                .rfind("->")
+                .map(|i| i + 2)
+                .max(before[..start].rfind(['|', ';', '{', '(']).map(|i| i + 1))
+                .unwrap_or(0);
+            let cmd = before[seg_start..start]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('^');
+            let c = option_candidates(cmd, word);
+            if !c.is_empty() {
+                return Ok((start, pairs(c)));
+            }
+        }
         if command_pos && !word.contains('/') && !word.starts_with(['~', '.', '$', '"']) {
             let c = command_candidates(word, &self.functions);
             return Ok((
@@ -375,6 +428,7 @@ fn repl(mut it: Interpreter) -> ExitCode {
     };
     rl.set_helper(Some(VxsHelper {
         files: FilenameCompleter::new(),
+        vars: Vec::new(),
         functions: vec![],
     }));
     let hist = history_path();
@@ -390,6 +444,7 @@ fn repl(mut it: Interpreter) -> ExitCode {
     }
     if let Some(h) = rl.helper_mut() {
         h.functions = it.function_names();
+        h.vars = it.var_names();
     }
     println!(
         "VXS {} — `help` pour l'aide, `exit` ou Ctrl-D pour quitter.",
@@ -414,6 +469,7 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 }
                 if let Some(h) = rl.helper_mut() {
                     h.functions = it.function_names();
+                    h.vars = it.var_names();
                 }
             }
             Err(rustyline::error::ReadlineError::Interrupted) => continue,
