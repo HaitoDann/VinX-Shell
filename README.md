@@ -4,10 +4,10 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 
 ## Principes
 
-- **Valeurs typées** (`string`, `int`, `float`, `size`, `path`, `list`, `record`). Rien n'est jamais redécoupé : une variable vaut toujours **un seul** argument, et l'injection est impossible par construction.
+- **Valeurs typées** (`string`, `int`, `float`, `size`, `duration`, `date`, `path`, `list`, `record`). Rien n'est jamais redécoupé : une variable vaut toujours **un seul** argument, et l'injection est impossible par construction.
 - **Toute erreur arrête le script**, y compris un programme externe qui renvoie un code non nul.
-- **Permissions déclarées** en tête de script avec `needs:`. Un script sans `needs:` n'a **aucun droit**.
-- **Confinement par le noyau** (Landlock) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs:`.
+- **Permissions déclarées** en tête de script avec un bloc `needs { … }`, facultatif. Avec `needs`, un script n'a **que** les droits déclarés. Sans `needs`, il fonctionne comme en bash, sauf en mode strict (`VXS_STRICT=1`) où il est refusé.
+- **Confinement par le noyau** (Landlock) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs`.
 - **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
 - **Journal d'audit** automatique de chaque action et de chaque refus de permission.
 - **Pas de `sh -c`** : les programmes externes reçoivent un argv direct.
@@ -42,12 +42,12 @@ Un éditeur dans le terminal, sous Linux comme sous Windows (et à travers SSH) 
 - même coloration que le REPL, indentation automatique, annuler/rétablir (Ctrl-Z/Ctrl-Y) ;
 - vérification en direct : ● erreur et ▲ attention dans la marge, détail dans le panneau **Problèmes** ;
 - **F5** exécute le script, **F6** le simule (`--dry-run`), la sortie s'affiche dans le panneau **Sortie** ; Échap l'arrête ;
-- **F8** insère la ligne `needs:` proposée ; **F2** change de panneau ; **F1** affiche l'aide ;
+- **F8** insère le bloc `needs` proposé ; **F2** change de panneau ; **F1** affiche l'aide ;
 - Ctrl-S enregistre, Ctrl-Q quitte.
 
 ### Extension VS Code
 
-Le dossier `editors/vscode` contient une extension sans dépendance : coloration, extraits (`needs`, `def`, `for`, `try`…), `vxs check` à l'enregistrement avec correction rapide pour la ligne `needs:`, boutons ▶ exécuter / simuler. Voir `editors/vscode/README.md`.
+Le dossier `editors/vscode` contient une extension sans dépendance : coloration, extraits (`needs`, `def`, `for`, `try`…), `vxs check` à l'enregistrement avec correction rapide pour le bloc `needs`, boutons ▶ exécuter / simuler. Voir `editors/vscode/README.md`.
 
 ### Confort du REPL
 
@@ -57,17 +57,32 @@ Le dossier `editors/vscode` contient une extension sans dépendance : coloration
 
 ```vxs
 def prompt() { "$env.USER ▸ " }
-def ll(d: path) { ls $d | sort --desc }
+def ll(d: path) { ls $d -> sort .name --desc }
 ```
 
-## La syntaxe en 6 règles
+## La syntaxe en 8 règles
 
 1. **Une commande, c'est un nom suivi d'arguments** : `ls ~/docs`. Un mot qui commence par une lettre en tête de ligne est une commande. `^nom` force un programme externe (`^./build.sh`).
 2. **`let` crée une variable, `$` la lit** : `let nom = "Ana"`, puis `print $nom`. `let mut` la rend modifiable (`n = $n + 1`). Pour un champ : `$f.size`.
 3. **Interpolation** : `"Bonjour $nom"`, `"$f.name"`, ou `"${nom}.txt"` pour coller du texte juste après. Le résultat reste une seule chaîne. `\$` écrit un dollar. Les guillemets simples `'…'` n'interpolent pas.
-4. **`|` transmet une valeur** : `ls . | where size > 1mb | sort size --desc | select name size`.
-5. **`if`, `for` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }` et `for f in (ls .) { … }`.
-6. **`needs:` sur la première ligne** : `needs: fs.read ~/docs, fs.write ~/backup, proc.exec [git, gzip], net.none`.
+4. **`->` transmet une valeur** à l'étape suivante, sur une ou plusieurs lignes (`|` reste accepté) :
+   ```vxs
+   ls ~/photos
+       -> where .size > 5mb and .modified > now - 7d
+       -> sort .modified
+   ```
+5. **`.champ` désigne un champ de l'élément en cours**, dans `where`, `each`, `sort` et `select` : `.size`, `.name`.
+6. **`if`, `for`, `each` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }`, `for f in (ls .) { … }`, et `ls . -> each { print .name }` (`$it` désigne l'élément, ou `each f { … }` pour le nommer).
+7. **Les unités se lisent naturellement** : tailles `5mb`, durées `30s`, `5min`, `7d`, dates `now - 7d`.
+8. **`needs { … }` en tête, si on veut restreindre le script** :
+   ```vxs
+   needs {
+       read   ~/docs
+       write  ~/backup
+       run    git, gzip
+       time   5min
+   }
+   ```
 
 Les opérateurs doivent être entourés d'espaces (`$x > 3`), ce qui lève toute ambiguïté avec les options comme `-la`.
 
@@ -95,13 +110,13 @@ def taille(dossier: path) {
     for f in (ls $dossier) { total = $total + $f.size }
     $total                           # la dernière valeur est renvoyée
 }
-def gros(seuil: size) { $in | where size > $seuil }   # $in : entrée du pipeline
+def gros(seuil: size) { $in -> where .size > $seuil }   # $in : entrée du pipeline
 
 let t = taille ~/docs
-ls ~/docs | gros 1mb
+ls ~/docs -> gros 1mb
 ```
 
-Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les variables de l'appelant. Types possibles : `any`, `bool`, `int`, `float`, `size`, `string`, `path`, `list`, `record`, `nothing`. `return` permet de sortir plus tôt.
+Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les variables de l'appelant. Types possibles : `any`, `bool`, `int`, `float`, `size`, `duration`, `date`, `string`, `path`, `list`, `record`, `nothing`. `return` permet de sortir plus tôt.
 
 ### Variables prédéfinies
 
@@ -119,6 +134,8 @@ Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les v
 | `42`, `-3` | int |
 | `1.5` | float |
 | `10kb`, `2mb`, `1kib` | size (kb = 1000 octets, kib = 1024) |
+| `500ms`, `30s`, `5min`, `2h`, `7d`, `1w` | duration |
+| `now`, `now - 7d`, champ `modified` de `ls` | date (affichée en heure locale) |
 | `~/docs`, `./a`, `/etc`, `..` | path (développé en chemin absolu) |
 | `"texte"`, `'brut'`, mot nu dans les arguments | string |
 | `true`, `false`, `null` | bool, nothing |
@@ -128,49 +145,59 @@ Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les v
 
 | Catégorie | Commandes |
 |---|---|
-| Données | `where <condition>` (les noms nus y désignent les champs), `sort [champ] [--desc]`, `select champ…`, `first [n]`, `length`, `lines`, `trim`, `describe`, `from json`, `to json` |
+| Données | `where <condition>` (`.champ` y désigne un champ), `each [nom] { … }`, `sort [.champ] [--desc]`, `select .champ…`, `first [n]`, `length`, `lines`, `trim`, `describe`, `from json`, `to json` |
 | Fichiers (lecture) | `ls [chemin] [--all]`, `open fichier [--raw]` (un `.json` est décodé), `cd`, `pwd` |
 | Fichiers (écriture, journalisés) | `mkdir chemin… [--parents]`, `rm chemin… [--recursive]`, `cp src dst [--recursive] [--force]`, `mv src dst [--force]`, `… \| save fichier [--append] [--force]` |
-| Divers | `print`, `error`, `exit [code]`, `sandbox` (état du confinement) |
+| Divers | `print`, `now`, `sleep durée`, `clear`/`cls`, `help`, `error`, `exit [code]`, `sandbox` (état du confinement) |
 
 Règles de sécurité : rien n'est écrasé sans `--force`, `rm` refuse un dossier sans `--recursive`, et `/` ou le dossier personnel ne peuvent jamais être supprimés.
 
 ### Programmes externes
 
-- Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `|`), sinon elle s'affiche directement.
-- `| lines` transforme ce texte en liste.
+- Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
+- `-> lines` transforme ce texte en liste.
 - Conversion des valeurs passées en argument : un `path` devient un chemin absolu, un `size` un nombre d'octets. Une liste ou un record provoque une erreur.
 
 ## Permissions et confinement
 
-```
-needs: fs.read ~/docs, fs.write ~/backup, proc.exec [git, gzip], net.none
+```vxs
+needs {
+    read    ~/docs, ~/photos
+    write   ~/backup
+    run     git, gzip
+    time    5min
+}
 ```
 
 | Permission | Effet |
 |---|---|
-| `fs.read <chemin>` | lecture sous ce chemin |
-| `fs.write <chemin>` | lecture et écriture sous ce chemin |
-| `proc.exec [a, b]` | programmes externes autorisés (`*` = tous) |
-| `net.none` / `net.all` | réseau fermé (par défaut) ou ouvert pour les programmes externes |
-| `env [A, B]` | variables d'environnement transmises en plus du minimum (`*` = toutes) |
+| `read <chemin>, …` | lecture sous ces chemins |
+| `write <chemin>, …` | lecture et écriture sous ces chemins |
+| `run a, b` | programmes externes autorisés (`*` = tous) |
+| `net` | réseau ouvert pour les programmes externes (fermé sinon) |
+| `env A, B` | variables d'environnement transmises en plus du minimum (`*` = toutes) |
 | `time 30s` | durée maximale du script ; au-delà, tout s'arrête (même dans un `try`) |
 | `memory 512mb` | mémoire maximale de chaque programme externe (Linux) |
+| `all` | tous les droits (`needs all`) |
+
+**`needs` est facultatif.** Un petit script sans `needs` fonctionne comme en bash, avec tous les droits ; ses actions restent journalisées et `--dry-run` fonctionne. Dès qu'un script déclare `needs`, il n'a **que** ces droits. Pour VinX OS ou un serveur, le **mode strict** (`VXS_STRICT=1`) refuse tout script sans `needs` ; `needs all` y reste possible, mais il est alors écrit noir sur blanc.
+
+L'ancienne forme sur une ligne (`needs: fs.read ~/docs, proc.exec [git], net.none`) reste acceptée.
 
 **Environnement filtré.** Dans un script, `$env` et les programmes externes ne voient que le minimum (`PATH`, `HOME`, `LANG`, `TERM`…) et les variables déclarées avec `env`. Un jeton secret dans votre session ne fuit donc pas vers un programme qui ne l'a pas demandé.
 
-**`vxs check script.vxs`** analyse le script sans l'exécuter : variables inconnues, fonctions mal appelées, commandes introuvables, chemins ou programmes non couverts par `needs:`. Il propose la ligne `needs:` exacte. `--json` donne le même résultat pour les éditeurs.
+**`vxs check script.vxs`** analyse le script sans l'exécuter : variables inconnues, fonctions mal appelées, commandes introuvables, chemins ou programmes non couverts par `needs`. Il propose le bloc `needs` exact. `--json` donne le même résultat pour les éditeurs.
 
 **Scripts de confiance.** `vxs trust script.vxs` enregistre l'empreinte SHA-256 du script. Ensuite, s'il est modifié, VXS refuse de l'exécuter. Avec `--require-trust` (ou `VXS_REQUIRE_TRUST=1`), seuls les scripts validés s'exécutent. `vxs trusted` les liste, `vxs untrust` en retire un.
 
-Dans un script, VXS vérifie lui-même ses commandes intégrées. Il confine en plus chaque programme externe avec **Landlock** :
+Dans un script qui déclare `needs`, VXS vérifie lui-même ses commandes intégrées. Il confine en plus chaque programme externe avec **Landlock** :
 - Lecture et exécution autorisées dans les dossiers système (`/usr`, `/etc`, `/lib`…).
-- Lecture des chemins `fs.read`, écriture des chemins `fs.write`.
-- Connexions TCP bloquées sauf avec `net.all`.
+- Lecture des chemins `read`, écriture des chemins `write`.
+- Connexions TCP bloquées sauf avec `net`.
 
 `print (sandbox)` montre ce que le noyau prend en charge. Sur un noyau sans Landlock, un avertissement s'affiche et seules les vérifications de VXS restent actives.
 
-Le REPL et `-c` ont tous les droits, mais tout y est journalisé.
+Le REPL, `-c` et les scripts sans `needs` ont tous les droits, mais tout y est journalisé.
 
 ## Journal d'audit
 
@@ -184,7 +211,7 @@ tail ~/.local/state/vxs/audit.log
 ```
 
 ```vxs
-open ~/.local/state/vxs/audit.log | lines | first 3
+open ~/.local/state/vxs/audit.log -> lines -> first 3
 ```
 
 ## Architecture
@@ -197,12 +224,12 @@ src/
   value.rs        valeurs typées, comparaison, affichage en tableau
   interpreter.rs  exécution tree-walking, appels externes, dry-run
   builtins.rs     commandes intégrées
-  permissions.rs  needs:, canonisation des chemins, vérifications
+  permissions.rs  needs, canonisation des chemins, vérifications
   sandbox.rs      confinement Landlock des programmes externes
   audit.rs        journal d'audit JSON Lines
   fsops.rs        builtins qui modifient des fichiers (mkdir, rm, cp…)
   highlight.rs    coloration syntaxique dynamique du REPL
-  check.rs        vxs check : analyse statique et needs: proposé
+  check.rs        vxs check : analyse statique et needs proposé
   trust.rs        scripts de confiance (empreintes SHA-256)
   help.rs         textes de la commande help
   ide.rs          vxs ide (ratatui)
@@ -216,13 +243,12 @@ editors/vscode/   extension VS Code
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
-- Les dates (champ `modified`) sont du texte « AAAA-MM-JJ HH:MM » en UTC, pas encore un vrai type date.
 - L'interpolation n'accepte que des variables.
 
 ## Windows
 
 VXS fonctionne sous Windows 10 et 11, avec les différences suivantes :
-- **Pas de confinement noyau.** Landlock n'existe que sous Linux. Les vérifications de `needs:` faites par VXS s'appliquent toujours, mais un programme externe autorisé n'est pas confiné, et VXS l'indique par un avertissement.
+- **Pas de confinement noyau.** Landlock n'existe que sous Linux. Les vérifications de `needs` faites par VXS s'appliquent toujours, mais un programme externe autorisé n'est pas confiné, et VXS l'indique par un avertissement.
 - **Les chemins** peuvent s'écrire `C:\Users\ana`, `C:/Users/ana`, `.\script.vxs` ou `~\docs`.
 - **Les commandes internes de `cmd.exe`** (`dir`, `echo`, `type`…) ne sont pas des programmes : utilisez les builtins de VXS (`ls`, `print`, `open`).
 - Le journal et l'historique sont dans `%LOCALAPPDATA%\vxs\`.

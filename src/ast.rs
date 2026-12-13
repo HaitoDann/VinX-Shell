@@ -58,6 +58,9 @@ pub enum Element {
     Where { cond: Expr, span: Span },
     /// Une valeur placée en tête de pipeline (`$x`, `[1, 2]`, `42`…).
     Expr(Expr),
+    /// `each { … }` ou `each nom { … }` : exécute le bloc pour chaque
+    /// élément (`$it` par défaut) et renvoie la liste des résultats.
+    Each { var: Option<String>, body: Block, span: Span },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +111,8 @@ pub enum Literal {
     Int(i64),
     Float(f64),
     Size(u64),
+    /// Durée en millisecondes.
+    Duration(i64),
     String(String),
     Path(String),
 }
@@ -118,7 +123,8 @@ pub enum ExprKind {
     /// Chaîne interpolée `"… $x …"`.
     Interp(Vec<StrPart>),
     Var(String),
-    /// Nom nu dans un `where` : champ de la ligne courante.
+    /// Nom nu ou `.nom` dans un `where` : champ de la ligne courante.
+    /// Hors `where`, `.nom` vaut `$it.nom`.
     Field(String),
     Access(Box<Expr>, String),
     List(Vec<Expr>),

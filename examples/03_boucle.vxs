@@ -1,8 +1,9 @@
-# if / for, et un nom de fichier piégé qui reste un simple texte
-needs: proc.exec [printf]
+# each, if, et un nom de fichier piégé qui reste un simple texte
+needs {
+    run  printf
+}
 
-let fichiers = ["rapport final.txt", "a; rm -rf ~", "notes.md"]
-for f in $fichiers {
+["rapport final.txt", "a; rm -rf ~", "notes.md"] -> each f {
     if $f == "notes.md" {
         print "ignoré : $f"
     } else {

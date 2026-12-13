@@ -18,6 +18,8 @@ function runInTerminal(doc, dry) {
   doc.isDirty ? doc.save().then(go) : go();
 }
 
+const suggestions = new Map();
+
 // Sortie de `vxs check --json` : [{severity, message, line, col, end_line, end_col}], plus `needs`.
 function check(doc, coll) {
   if (doc.languageId !== 'vxs' || doc.uri.scheme !== 'file') return;
@@ -35,9 +37,10 @@ function check(doc, coll) {
       return x;
     });
     if (report.suggested_needs) {
-      const x = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 0), `ligne proposée : ${report.suggested_needs}`, vscode.DiagnosticSeverity.Hint);
+      const x = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 0), `permissions proposées :\n${report.suggested_needs}`, vscode.DiagnosticSeverity.Hint);
       x.source = 'vxs check';
       x.code = 'needs';
+      suggestions.set(doc.uri.toString(), report.suggested_needs);
       diags.push(x);
     }
     coll.set(doc.uri, diags);
@@ -47,13 +50,19 @@ function check(doc, coll) {
 class NeedsFix {
   provideCodeActions(doc, _range, ctx) {
     return ctx.diagnostics.filter((d) => d.code === 'needs').map((d) => {
-      const line = d.message.replace(/^ligne proposée : /, '');
-      const a = new vscode.CodeAction('Insérer la ligne needs: proposée', vscode.CodeActionKind.QuickFix);
+      const block = suggestions.get(doc.uri.toString()) || '';
+      const a = new vscode.CodeAction('Insérer le bloc needs proposé', vscode.CodeActionKind.QuickFix);
       a.edit = new vscode.WorkspaceEdit();
       let i = 0;
       while (i < doc.lineCount && (/^\s*(#.*)?$/.test(doc.lineAt(i).text))) i++;
-      if (i < doc.lineCount && /^\s*needs:/.test(doc.lineAt(i).text)) a.edit.replace(doc.uri, doc.lineAt(i).range, line);
-      else a.edit.insert(doc.uri, new vscode.Position(i, 0), line + '\n\n');
+      const first = i < doc.lineCount ? doc.lineAt(i).text : '';
+      let end = -1;
+      if (/^\s*needs(:|\s+all\b)/.test(first) || (/^\s*needs\s*\{/.test(first) && first.includes('}'))) end = i;
+      else if (/^\s*needs\s*\{/.test(first)) {
+        for (let k = i; k < doc.lineCount; k++) if (doc.lineAt(k).text.includes('}')) { end = k; break; }
+      }
+      if (end >= 0) a.edit.replace(doc.uri, new vscode.Range(i, 0, end, doc.lineAt(end).text.length), block);
+      else a.edit.insert(doc.uri, new vscode.Position(i, 0), block + '\n\n');
       a.diagnostics = [d];
       return a;
     });

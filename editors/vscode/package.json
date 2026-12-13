@@ -2,7 +2,7 @@
   "name": "vxs",
   "displayName": "VXS (VinX Shell)",
   "description": "Coloration syntaxique, extraits et vérification pour les scripts VXS.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "vinx",
   "license": "MIT OR Apache-2.0",
   "repository": { "type": "git", "url": "https://github.com/HaitoDann/VinX-Shell" },

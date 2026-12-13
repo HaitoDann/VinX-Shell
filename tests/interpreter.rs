@@ -94,11 +94,25 @@ fn external_failure_stops_script() {
 }
 
 #[test]
-fn script_without_needs_has_no_rights() {
-    let e = run_in("echo salut", Mode::Script, None, false).unwrap_err();
+fn script_without_needs_runs_like_bash_unless_strict() {
+    // sans needs : tous les droits, comme un shell classique
+    assert_eq!(run_in("echo salut", Mode::Script, None, false).unwrap(), "salut\n");
+    // mode strict : refusé
+    let e = exec("echo salut", Mode::Script, |it| it.strict = true).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Permission);
-    // les calculs purs restent possibles
-    assert_eq!(run_in("print (1 + 1)", Mode::Script, None, false).unwrap(), "2\n");
+    // `needs all` passe aussi en mode strict
+    assert_eq!(exec("needs all\necho salut", Mode::Script, |it| it.strict = true).unwrap(), "salut\n");
+}
+
+#[test]
+fn needs_block_restricts() {
+    let e = run_in("needs {\n    read .\n}\necho salut", Mode::Script, None, false).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Permission);
+    assert_eq!(run_in("needs {\n    run echo\n}\necho salut", Mode::Script, None, false).unwrap(), "salut\n");
+    // une erreur garde le bon numéro de ligne
+    let src = "needs {\n    read .\n}\nprint $nope";
+    let e = run_in(src, Mode::Script, None, false).unwrap_err();
+    assert!(e.render(src, "s").contains(":4:"), "{}", e.render(src, "s"));
 }
 
 #[test]

@@ -1,5 +1,7 @@
 # Variables, interpolation et commande externe
-needs: proc.exec [uname]
+needs {
+    run  uname
+}
 
 let nom = "VinX"
 let mut version = 1

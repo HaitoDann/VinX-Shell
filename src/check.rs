@@ -92,7 +92,7 @@ impl Report {
             out.push(r.replacen("erreur de syntaxe", d.severity.label(), 1));
         }
         if let Some(n) = &self.suggested_needs {
-            out.push(format!("suggestion : placez en tête du script\n   {n}"));
+            out.push(format!("suggestion : placez en tête du script\n{n}"));
         }
         if out.is_empty() {
             out.push(format!("{file} : aucun problème détecté"));
@@ -220,6 +220,10 @@ impl Checker<'_> {
                 Element::Expr(e) => self.expr(e),
                 Element::Where { cond, .. } => self.expr(cond),
                 Element::Command(c) => self.command(c),
+                Element::Each { var, body, .. } => {
+                    let name = var.as_deref().unwrap_or("it");
+                    self.with_scope(&[(name, false)], |c| c.block(body));
+                }
             }
         }
     }
@@ -261,7 +265,7 @@ impl Checker<'_> {
         if let Some(p) = &self.policy {
             if p.check_exec(&c.name).is_err() {
                 self.missing = true;
-                self.diag(Severity::Error, format!("sera refusé : ajoutez `{}` à `proc.exec` dans needs:", c.name), c.span);
+                self.diag(Severity::Error, format!("sera refusé : ajoutez `run {}` dans needs", c.name), c.span);
             }
         }
     }
@@ -280,8 +284,8 @@ impl Checker<'_> {
             let r = if write { p.check_write(&path) } else { p.check_read(&path) };
             if r.is_err() {
                 self.missing = true;
-                let kind = if write { "fs.write" } else { "fs.read" };
-                self.diag(Severity::Error, format!("sera refusé : `{raw}` n'est pas couvert par `{kind}` dans needs:"), span);
+                let kind = if write { "write" } else { "read" };
+                self.diag(Severity::Error, format!("sera refusé : `{raw}` n'est pas couvert par `{kind}` dans needs"), span);
             }
         }
     }
@@ -363,25 +367,25 @@ pub fn check(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> Comma
     let uses_something = !(c.externals.is_empty() && c.reads.is_empty() && c.writes.is_empty());
     if needs.is_none() && uses_something {
         c.report.diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            message: "ce script n'a pas de ligne `needs:` : exécuté comme fichier, il n'aura aucun droit".into(),
+            severity: Severity::Info,
+            message: "pas de bloc `needs` : le script a tous les droits, comme en bash (refusé en mode strict)".into(),
             span: None,
         });
     }
     if uses_something && (needs.is_none() || c.missing) {
-        let mut parts = Vec::new();
+        let mut lines = Vec::new();
+        let join = |it: &mut dyn Iterator<Item = &String>| it.map(String::as_str).collect::<Vec<_>>().join(", ");
         let reads: Vec<&String> = c.reads.iter().filter(|r| !c.writes.contains(*r)).collect();
         if !reads.is_empty() {
-            parts.push(reads.iter().map(|r| format!("fs.read {r}")).collect::<Vec<_>>().join(", "));
+            lines.push(format!("    read   {}", join(&mut reads.into_iter())));
         }
         if !c.writes.is_empty() {
-            parts.push(c.writes.iter().map(|w| format!("fs.write {w}")).collect::<Vec<_>>().join(", "));
+            lines.push(format!("    write  {}", join(&mut c.writes.iter())));
         }
         if !c.externals.is_empty() {
-            parts.push(format!("proc.exec [{}]", c.externals.iter().cloned().collect::<Vec<_>>().join(", ")));
+            lines.push(format!("    run    {}", join(&mut c.externals.iter())));
         }
-        parts.push("net.none".into());
-        c.report.suggested_needs = Some(format!("needs: {}", parts.join(", ")));
+        c.report.suggested_needs = Some(format!("needs {{\n{}\n}}", lines.join("\n")));
     }
     c.report.diagnostics.sort_by_key(|d| (d.span.map_or(usize::MAX, |s| s.start), d.severity));
     c.report
@@ -448,10 +452,10 @@ mod tests {
     #[test]
     fn suggests_needs_without_needs_line() {
         let r = run("ls ~/docs\ncp ~/docs/a ./sauvegarde\ngit status\nnope");
-        assert_eq!(r.suggested_needs.as_deref(), Some("needs: fs.read ~/docs, fs.read ~/docs/a, fs.write ./sauvegarde, proc.exec [git, nope], net.none"));
+        assert_eq!(r.suggested_needs.as_deref(), Some("needs {\n    read   ~/docs, ~/docs/a\n    write  ./sauvegarde\n    run    git, nope\n}"));
         let m = messages(&r);
         assert!(m.iter().any(|x| x.contains("introuvable") && x.contains("nope")), "{m:?}");
-        assert!(m.iter().any(|x| x.contains("pas de ligne `needs:`")), "{m:?}");
+        assert!(m.iter().any(|x| x.contains("tous les droits")), "{m:?}");
     }
 
     #[test]
@@ -460,9 +464,18 @@ mod tests {
         let m = messages(&r);
         assert!(!m.iter().any(|x| x.contains("`./docs` n'est pas")), "{m:?}");
         assert!(m.iter().any(|x| x.contains("`./secret`")), "{m:?}");
-        assert!(m.iter().any(|x| x.contains("`./docs/x`") && x.contains("fs.write")), "{m:?}");
-        assert!(m.iter().any(|x| x.contains("`git` à `proc.exec`")), "{m:?}");
+        assert!(m.iter().any(|x| x.contains("`./docs/x`") && x.contains("write")), "{m:?}");
+        assert!(m.iter().any(|x| x.contains("`run git`")), "{m:?}");
         assert!(r.suggested_needs.is_some());
+    }
+
+    #[test]
+    fn needs_block_is_checked() {
+        let r = run("needs {\n    read ./docs\n    run git\n}\nls ./docs\nmkdir ./x\ngit log");
+        let m = messages(&r);
+        assert!(m.iter().any(|x| x.contains("`./x`") && x.contains("write")), "{m:?}");
+        assert!(!m.iter().any(|x| x.contains("git")), "{m:?}");
+        assert!(run("needs all\nmkdir ./x").diagnostics.is_empty());
     }
 
     #[test]

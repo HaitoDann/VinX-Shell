@@ -1,12 +1,14 @@
 # Gestion explicite des erreurs : try/catch, ? et ??
-needs: fs.read /etc
+needs {
+    read  /etc
+}
 
 let conf = open /etc/vxs-inexistant.json ?     # null au lieu d'arrêter le script
 let hote = $conf.host ?? "localhost"            # valeur par défaut
 print "hôte : $hote"
 
 try {
-    open /root/secret.txt                       # refusé : /root n'est pas dans needs:
+    open /root/secret.txt                       # refusé : /root n'est pas dans needs
 } catch err {
     print "erreur $err.kind : $err.message"
 }

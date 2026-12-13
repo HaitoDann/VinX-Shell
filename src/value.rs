@@ -16,6 +16,10 @@ pub enum Value {
     Size(u64),
     String(String),
     Path(PathBuf),
+    /// Durée en millisecondes (`30s`, `5min`, `7d`).
+    Duration(i64),
+    /// Instant, en secondes depuis 1970 (UTC) ; affiché en heure locale.
+    Date(i64),
     List(Vec<Value>),
     /// Champs ordonnés.
     Record(Vec<(String, Value)>),
@@ -31,6 +35,8 @@ impl Value {
             Value::Size(_) => "size",
             Value::String(_) => "string",
             Value::Path(_) => "path",
+            Value::Duration(_) => "duration",
+            Value::Date(_) => "date",
             Value::List(_) => "list",
             Value::Record(_) => "record",
         }
@@ -63,6 +69,9 @@ impl Value {
             Value::Float(f) => Ok(f.to_string()),
             Value::Size(b) => Ok(b.to_string()),
             Value::Bool(b) => Ok(b.to_string()),
+            // programmes externes : secondes (`sleep 1.5`), date ISO 8601
+            Value::Duration(ms) => Ok(if ms % 1000 == 0 { (ms / 1000).to_string() } else { format!("{}", *ms as f64 / 1000.0) }),
+            Value::Date(_) => Ok(self.to_string().replace(' ', "T")),
             other => Err(VxsError::new(
                 ErrorKind::Type,
                 format!("une valeur de type {} ne peut pas être passée à un programme externe ; convertissez-la explicitement", other.type_name()),
@@ -95,6 +104,8 @@ impl Value {
             (String(a), String(b)) => a.cmp(b),
             (Path(a), Path(b)) => a.cmp(b),
             (Bool(a), Bool(b)) => a.cmp(b),
+            (Duration(a), Duration(b)) => a.cmp(b),
+            (Date(a), Date(b)) => a.cmp(b),
             (Int(a), Float(b)) => (*a as f64).partial_cmp(b).unwrap_or(Ordering::Equal),
             (Float(a), Int(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(Ordering::Equal),
             (Float(a), Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
@@ -130,6 +141,49 @@ impl Value {
             v => v.to_string(),
         }
     }
+}
+
+/// `1h 30min`, `45s`, `250ms`…
+pub fn human_duration(ms: i64) -> String {
+    if ms == 0 {
+        return "0s".into();
+    }
+    let sign = if ms < 0 { "-" } else { "" };
+    let mut rest = ms.unsigned_abs();
+    let mut parts = Vec::new();
+    for (unit, size) in [("d", 86_400_000u64), ("h", 3_600_000), ("min", 60_000), ("s", 1000), ("ms", 1)] {
+        if rest >= size {
+            parts.push(format!("{}{unit}", rest / size));
+            rest %= size;
+        }
+    }
+    format!("{sign}{}", parts.join(" "))
+}
+
+/// Date en heure locale : `2026-12-13 15:42`.
+pub fn format_date(secs: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_opt(secs, 0) {
+        chrono::LocalResult::Single(d) | chrono::LocalResult::Ambiguous(d, _) => d.format("%Y-%m-%d %H:%M").to_string(),
+        chrono::LocalResult::None => secs.to_string(),
+    }
+}
+
+/// `30s`, `500ms`, `5min`, `2h`, `7d`, `1.5h` → millisecondes.
+pub fn parse_duration_ms(w: &str) -> Option<i64> {
+    let split = w.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let (num, unit) = w.split_at(split);
+    let mult: f64 = match unit {
+        "ms" => 1.0,
+        "s" | "sec" => 1000.0,
+        "min" => 60_000.0,
+        "h" => 3_600_000.0,
+        "d" => 86_400_000.0,
+        "w" => 604_800_000.0,
+        _ => return None,
+    };
+    let n: f64 = num.parse().ok()?;
+    Some((n * mult).round() as i64)
 }
 
 pub fn human_size(b: u64) -> String {
@@ -212,6 +266,8 @@ impl fmt::Display for Value {
             Value::Size(b) => write!(f, "{}", human_size(*b)),
             Value::String(s) => write!(f, "{s}"),
             Value::Path(p) => write!(f, "{}", p.display()),
+            Value::Duration(ms) => write!(f, "{}", human_duration(*ms)),
+            Value::Date(secs) => write!(f, "{}", format_date(*secs)),
             Value::List(items) => {
                 write!(f, "[")?;
                 for (i, v) in items.iter().enumerate() {
@@ -312,6 +368,7 @@ impl Value {
             Value::Size(b) => J::from(*b),
             Value::String(s) => J::String(s.clone()),
             Value::Path(p) => J::String(p.to_string_lossy().into_owned()),
+            Value::Duration(_) | Value::Date(_) => J::String(self.to_string()),
             Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
             Value::Record(r) => J::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),
         }

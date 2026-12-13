@@ -47,7 +47,9 @@ impl Style {
     }
 }
 
-const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where", "exit", "try", "catch", "def", "return"];
+const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where", "exit", "try", "catch", "def", "return", "each", "needs"];
+/// Verbes du bloc `needs { … }`.
+const NEEDS_VERBS: &[&str] = &["read", "write", "run", "net", "env", "time", "memory", "all"];
 const OPERATORS: &[&str] = &["=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "|"];
 
 /// Existence d'une commande, pour choisir la couleur.
@@ -94,8 +96,10 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                 } else if w == "else" {
                     at_command = false;
                     Some(Style::Keyword)
-                } else if KEYWORDS.contains(&w.as_str()) {
+                } else if KEYWORDS.contains(&w.as_str()) || (was_command_pos && NEEDS_VERBS.contains(&w.as_str())) {
                     Some(Style::Keyword)
+                } else if w.len() > 1 && w.starts_with('.') && w[1..].chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    Some(Style::Var)
                 } else if was_command_pos && w.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^')
                     && matches!(classify_word(w), Literal::String(_))
                 {
@@ -111,7 +115,7 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                     Some(Style::Flag)
                 } else {
                     match classify_word(w) {
-                        Literal::Int(_) | Literal::Float(_) | Literal::Size(_) | Literal::Bool(_) => Some(Style::Number),
+                        Literal::Int(_) | Literal::Float(_) | Literal::Size(_) | Literal::Duration(_) | Literal::Bool(_) => Some(Style::Number),
                         Literal::Path(_) => Some(Style::Path),
                         _ => None,
                     }

@@ -56,12 +56,14 @@ pub struct Interpreter {
     pub sandbox: bool,
     /// Heure limite fixée par `needs: time …`.
     deadline: Option<Instant>,
+    /// Mode strict : un script sans `needs` est refusé (`VXS_STRICT=1`).
+    pub strict: bool,
 }
 
 /// Mode d'exécution d'un source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Fichier script : `needs:` obligatoire pour avoir des droits.
+    /// Fichier script : sans `needs`, tous les droits (sauf mode strict).
     Script,
     /// REPL : tous les droits.
     Interactive,
@@ -86,6 +88,7 @@ impl Interpreter {
             audit: None,
             sandbox: true,
             deadline: None,
+            strict: std::env::var("VXS_STRICT").is_ok_and(|v| v == "1"),
         }
     }
 
@@ -97,7 +100,13 @@ impl Interpreter {
                 let caps = permissions::parse_needs(&n, &self.cwd, &self.home).map_err(|e| e.with_span(span))?;
                 self.policy = Policy::from_caps(caps);
             }
-            (None, Mode::Script) => self.policy = Policy::deny_all(),
+            (None, Mode::Script) if self.strict => {
+                return Err(VxsError::new(
+                    ErrorKind::Permission,
+                    "mode strict : ce script doit déclarer ses permissions en tête (needs { … } ou needs all)",
+                ))
+            }
+            (None, Mode::Script) => self.policy = Policy::unrestricted(),
             (None, Mode::Interactive) => {}
         }
         self.refresh_env();
@@ -115,13 +124,18 @@ impl Interpreter {
         self.globals.insert("env".into(), Value::Record(env));
     }
 
+    /// Vérifie Ctrl-C et la limite de temps (pour les builtins qui attendent).
+    pub fn check_interrupt(&self) -> Result<()> {
+        self.checkpoint()
+    }
+
     /// Vérifie Ctrl-C et la limite de temps.
     fn checkpoint(&self) -> Result<()> {
         if INTERRUPTED.swap(false, Ordering::SeqCst) {
             return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(VxsError::new(ErrorKind::Timeout, "limite de temps de `needs: time` dépassée"));
+            return Err(VxsError::new(ErrorKind::Timeout, "limite de temps de `time` (needs) dépassée"));
         }
         Ok(())
     }
@@ -277,10 +291,43 @@ impl Interpreter {
                     self.expr(e, None)?
                 }
                 Element::Where { cond, span } => self.filter(input, cond, *span)?,
+                Element::Each { var, body, span } => self.each(input, var.as_deref().unwrap_or("it"), body, *span)?,
                 Element::Command(c) => self.command(c, input, capture || !last)?,
             };
         }
         Ok(input)
+    }
+
+    /// `each { … }` : le bloc pour chaque élément ; renvoie les résultats
+    /// (la valeur de la dernière instruction), sans les `null`.
+    fn each(&mut self, input: Value, var: &str, body: &[Stmt], span: Span) -> Result<Value> {
+        let items = match input {
+            Value::List(items) => items,
+            Value::Nothing => vec![],
+            one => vec![one],
+        };
+        let _ = span;
+        let mut out = Vec::new();
+        for item in items {
+            self.checkpoint()?;
+            self.scopes.push(HashMap::from([(var.to_string(), Var { value: item, mutable: false })]));
+            let r = (|| -> Result<Value> {
+                let Some((last, rest)) = body.split_last() else { return Ok(Value::Nothing) };
+                for s in rest {
+                    self.stmt(s)?;
+                }
+                match last {
+                    Stmt::Pipeline(p) => self.pipeline(p, true),
+                    s => self.stmt(s).map(|_| Value::Nothing),
+                }
+            })();
+            self.scopes.pop();
+            match r? {
+                Value::Nothing => {}
+                v => out.push(v),
+            }
+        }
+        Ok(if out.is_empty() { Value::Nothing } else { Value::List(out) })
     }
 
     fn filter(&mut self, input: Value, cond: &Expr, span: Span) -> Result<Value> {
@@ -489,7 +536,7 @@ impl Interpreter {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(if timeout {
-                    VxsError::new(ErrorKind::Timeout, format!("`{name}` arrêté : limite de temps de `needs: time` dépassée"))
+                    VxsError::new(ErrorKind::Timeout, format!("`{name}` arrêté : limite de temps de `time` (needs) dépassée"))
                 } else {
                     VxsError::new(ErrorKind::Interrupted, format!("`{name}` interrompu (Ctrl-C)"))
                 });
@@ -552,6 +599,7 @@ impl Interpreter {
                 Literal::Int(i) => Value::Int(*i),
                 Literal::Float(f) => Value::Float(*f),
                 Literal::Size(s) => Value::Size(*s),
+                Literal::Duration(ms) => Value::Duration(*ms),
                 Literal::String(s) => Value::String(s.clone()),
                 Literal::Path(p) => Value::Path(self.path_from(p)),
             },
@@ -574,7 +622,15 @@ impl Interpreter {
             ExprKind::Var(name) => self.var(name, e.span)?,
             ExprKind::Field(name) => match row {
                 Some(r) => r.get(name).map_err(at)?,
-                None => return Err(at(VxsError::new(ErrorKind::Name, format!("`{name}` n'est utilisable que dans `where`")))),
+                None => match self.lookup_var("it") {
+                    Some(it) => it.clone().get(name).map_err(at)?,
+                    None => {
+                        return Err(at(VxsError::new(
+                            ErrorKind::Name,
+                            format!("`.{name}` n'est utilisable que dans `where` ou un bloc `each`"),
+                        )))
+                    }
+                },
             },
             ExprKind::Access(inner, field) => self.expr(inner, row)?.get(field).map_err(at)?,
             ExprKind::List(items) => Value::List(items.iter().map(|i| self.expr(i, row)).collect::<Result<_>>()?),
@@ -699,6 +755,8 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (String(a), String(b)) => String(format!("{a}{b}")),
             (List(a), List(b)) => List(a.iter().chain(b).cloned().collect()),
             (Path(a), String(b)) => Path(permissions::normalize(&a.join(b))),
+            (Duration(a), Duration(b)) => Duration(a.checked_add(*b).ok_or_else(overflow)?),
+            (Date(d), Duration(ms)) | (Duration(ms), Date(d)) => Date(d + ms.div_euclid(1000)),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::Sub => match (&l, &r) {
@@ -707,6 +765,9 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Float(a), Float(b)) => Float(a - b),
             (Int(a), Float(b)) => Float(*a as f64 - b),
             (Float(a), Int(b)) => Float(a - *b as f64),
+            (Duration(a), Duration(b)) => Duration(a.checked_sub(*b).ok_or_else(overflow)?),
+            (Date(d), Duration(ms)) => Date(d - ms.div_euclid(1000)),
+            (Date(a), Date(b)) => Duration((a - b) * 1000),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::Mul => match (&l, &r) {
@@ -714,12 +775,14 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Size(a), Int(b)) | (Int(b), Size(a)) if *b >= 0 => Size(a.checked_mul(*b as u64).ok_or_else(overflow)?),
             (Float(a), Float(b)) => Float(a * b),
             (Int(a), Float(b)) | (Float(b), Int(a)) => Float(*a as f64 * b),
+            (Duration(a), Int(b)) | (Int(b), Duration(a)) => Duration(a.checked_mul(*b).ok_or_else(overflow)?),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::Div => match (&l, &r) {
             (_, Int(0)) => return Err(VxsError::new(ErrorKind::Type, "division par zéro")),
             (Int(a), Int(b)) => Int(a.checked_div(*b).ok_or_else(overflow)?),
             (Size(a), Int(b)) if *b > 0 => Size(a / *b as u64),
+            (Duration(a), Int(b)) => Duration(a / b),
             (Float(a), Float(b)) => Float(a / b),
             (Int(a), Float(b)) => Float(*a as f64 / b),
             (Float(a), Int(b)) => Float(a / *b as f64),

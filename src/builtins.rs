@@ -22,7 +22,7 @@ pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
 
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe", "mkdir", "rm", "cp", "mv",
-    "save", "open", "from", "to", "error", "exit", "sandbox", "help", "clear", "cls",
+    "save", "open", "from", "to", "error", "exit", "sandbox", "help", "clear", "cls", "now", "sleep",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -51,6 +51,8 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "sandbox" => sandbox,
         "help" => help,
         "clear" | "cls" => clear,
+        "now" => now,
+        "sleep" => sleep,
         _ => return None,
     })
 }
@@ -101,21 +103,29 @@ fn print(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     Ok(Value::Nothing)
 }
 
-/// Date lisible « AAAA-MM-JJ HH:MM » (UTC) ; l'ordre alphabétique est l'ordre chronologique.
-pub(crate) fn format_date(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    // algorithme « days from civil » de H. Hinnant, à l'envers
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+/// `now` : la date et l'heure actuelles.
+fn now(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("now", args, &[])?;
+    max_args("now", &vals, 0)?;
+    let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    Ok(Value::Date(secs))
+}
+
+/// `sleep durée` : attend (Ctrl-C et `time` restent actifs).
+fn sleep(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("sleep", args, &[])?;
+    max_args("sleep", &vals, 1)?;
+    let ms = match vals.first() {
+        Some((Value::Duration(ms), _)) if *ms >= 0 => *ms as u64,
+        Some((v, s)) => return Err(VxsError::at(ErrorKind::Type, format!("`sleep` attend une durée (ex. 2s, 5min), reçu {}", v.type_name()), *s)),
+        None => return Err(err("`sleep` attend une durée, ex. sleep 2s")),
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        it.check_interrupt()?;
+        std::thread::sleep((end - std::time::Instant::now()).min(std::time::Duration::from_millis(20)));
+    }
+    Ok(Value::Nothing)
 }
 
 /// `clear` : efface l'écran.
@@ -159,12 +169,11 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs() as i64);
-        let modified = format_date(modified);
         rows.push(Value::Record(vec![
             ("name".into(), Value::String(name)),
             ("type".into(), Value::String(kind.into())),
             ("size".into(), Value::Size(meta.len())),
-            ("modified".into(), Value::String(modified)),
+            ("modified".into(), Value::Date(modified)),
             ("path".into(), Value::Path(entry.path())),
         ]));
     }
@@ -202,7 +211,8 @@ fn expect_list(cmd: &str, v: Value) -> Result<Vec<Value>> {
 
 fn field_name(cmd: &str, v: &Value, s: Span) -> Result<String> {
     match v {
-        Value::String(f) => Ok(f.clone()),
+        // `.champ` ou `champ`
+        Value::String(f) => Ok(f.strip_prefix('.').unwrap_or(f).to_string()),
         other => Err(VxsError::at(ErrorKind::Type, format!("`{cmd}` attend un nom de champ, reçu {}", other.type_name()), s)),
     }
 }
@@ -361,12 +371,6 @@ fn sandbox(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn dates_are_readable() {
-        assert_eq!(super::format_date(0), "1970-01-01 00:00");
-        assert_eq!(super::format_date(1_774_521_000), "2026-03-26 10:30");
-        assert_eq!(super::format_date(951_782_400), "2000-02-29 00:00");
-    }
 
     use super::*;
     use crate::permissions::Policy;

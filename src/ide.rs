@@ -5,7 +5,7 @@
 //!   « Problèmes » ;
 //! - F5 exécute le script, F6 le simule (`--dry-run`), la sortie s'affiche
 //!   dans le panneau du bas ; Échap arrête l'exécution ;
-//! - F8 insère la ligne `needs:` proposée par la vérification.
+//! - F8 insère le bloc `needs` proposé par la vérification.
 //!
 //! Fonctionne sous Linux et Windows, y compris à travers SSH.
 
@@ -169,20 +169,35 @@ impl Buffer {
         (self.lines.len() - 1, char_len(self.lines.last().unwrap()))
     }
 
-    /// Place (ou remplace) la ligne `needs:` en tête du script.
+    /// Place (ou remplace) la déclaration `needs` en tête du script.
     pub fn set_needs(&mut self, needs: &str) {
+        let new: Vec<String> = needs.lines().map(String::from).collect();
         let idx = self.lines.iter().position(|l| {
             let t = l.trim();
             !t.is_empty() && !t.starts_with('#')
         });
-        match idx {
-            Some(i) if self.lines[i].trim_start().starts_with("needs:") => self.lines[i] = needs.to_string(),
-            Some(i) => {
-                self.lines.insert(i, String::new());
-                self.lines.insert(i, needs.to_string());
+        let Some(i) = idx else {
+            self.lines.splice(0..0, new);
+            return;
+        };
+        let t = self.lines[i].trim_start();
+        let end = if t.starts_with("needs:") || t == "needs all" || (t.starts_with("needs") && t.contains('}')) {
+            Some(i)
+        } else if t.starts_with("needs") && t.contains('{') {
+            self.lines[i..].iter().position(|l| l.contains('}')).map(|k| i + k)
+        } else {
+            None
+        };
+        match end {
+            Some(e) => {
+                self.lines.splice(i..=e, new);
             }
-            None => self.lines.insert(0, needs.to_string()),
+            None => {
+                self.lines.splice(i..i, new.into_iter().chain([String::new()]));
+            }
         }
+        self.row = self.row.min(self.lines.len() - 1);
+        self.clamp();
     }
 }
 
@@ -482,9 +497,9 @@ impl App {
             (KeyCode::F(8), _) => match self.report.suggested_needs.clone() {
                 Some(n) => {
                     self.edit(|b| b.set_needs(&n));
-                    self.status = "ligne needs: insérée".into();
+                    self.status = "bloc needs inséré".into();
                 }
-                None => self.status = "aucune ligne needs: à proposer".into(),
+                None => self.status = "aucun bloc needs à proposer".into(),
             },
             (KeyCode::Char(c), false) => self.edit(|b| b.insert_char(c)),
             (KeyCode::Enter, _) => self.edit(Buffer::newline),
@@ -597,7 +612,7 @@ impl App {
                 if let Some(n) = &self.report.suggested_needs {
                     v.push(Line::from(vec![
                         Span::styled("  F8 ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                        Span::raw(format!("insérer : {n}")),
+                        Span::raw(format!("insérer : {}", n.split_whitespace().collect::<Vec<_>>().join(" "))),
                     ]));
                 }
                 if v.is_empty() {
@@ -635,7 +650,7 @@ Raccourcis
   F5            exécuter le script (enregistré d'abord)
   F6            simuler (--dry-run) : rien n'est modifié
   Échap/Ctrl-C  arrêter l'exécution
-  F7            vérifier         F8  insérer la ligne needs: proposée
+  F7            vérifier         F8  insérer le bloc needs proposé  
   F2            panneau Problèmes / Sortie
   Ctrl-S        enregistrer      Ctrl-Q  quitter
   Ctrl-Z/Ctrl-Y annuler / rétablir
@@ -743,11 +758,13 @@ mod tests {
     #[test]
     fn set_needs_inserts_or_replaces() {
         let mut b = Buffer::new("# titre\nls .");
-        b.set_needs("needs: fs.read .");
-        assert_eq!(b.lines, ["# titre", "needs: fs.read .", "", "ls ."]);
-        b.set_needs("needs: fs.read ., net.none");
-        assert_eq!(b.lines[1], "needs: fs.read ., net.none");
-        assert_eq!(b.lines.len(), 4);
+        b.set_needs("needs {\n    read .\n}");
+        assert_eq!(b.lines, ["# titre", "needs {", "    read .", "}", "", "ls ."]);
+        b.set_needs("needs {\n    read .\n    run git\n}");
+        assert_eq!(b.lines, ["# titre", "needs {", "    read .", "    run git", "}", "", "ls ."]);
+        let mut b = Buffer::new("needs: fs.read .\nls .");
+        b.set_needs("needs {\n    read .\n}");
+        assert_eq!(b.lines, ["needs {", "    read .", "}", "ls ."]);
     }
 
     fn key(app: &mut App, code: KeyCode, ctrl: bool) {
@@ -791,7 +808,7 @@ mod tests {
         std::fs::write(d.path().join("s.vxs"), "ls ./docs\n").unwrap();
         let mut app = App::new(Some(d.path().join("s.vxs"))).unwrap();
         key(&mut app, KeyCode::F(8), false);
-        assert!(app.buf.lines[0].starts_with("needs: fs.read ./docs"), "{:?}", app.buf.lines);
+        assert_eq!(&app.buf.lines[..3], ["needs {", "    read   ./docs", "}"]);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # Ce script échoue : il n'a pas déclaré le droit de lancer `curl`.
-needs: net.none
+needs {
+    read  .
+}
 
 print "avant"
 curl https://example.com

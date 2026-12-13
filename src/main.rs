@@ -197,7 +197,7 @@ fn cmd_trust(args: &[String], add: bool) -> ExitCode {
             println!("{f} validé (sha256 {})", &hash[..16]);
             match needs {
                 Some((n, _)) => println!("permissions accordées : {n}"),
-                None => println!("aucune ligne needs: : ce script n'aura aucun droit"),
+                None => println!("pas de bloc needs : ce script a tous les droits"),
             }
             ExitCode::SUCCESS
         }

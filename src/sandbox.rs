@@ -50,7 +50,7 @@ pub fn limit_memory(cmd: &mut std::process::Command, bytes: u64) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn limit_memory(_cmd: &mut std::process::Command, _bytes: u64) {
-    warn_once("`needs: memory` n'est appliqué que sous Linux");
+    warn_once("`memory` (needs) n'est appliqué que sous Linux");
 }
 
 #[cfg(not(target_os = "linux"))]

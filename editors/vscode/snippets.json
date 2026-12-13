@@ -1,9 +1,77 @@
 {
-  "needs": { "prefix": "needs", "body": ["needs: ${1:fs.read .}, ${2:net.none}", "$0"], "description": "Permissions du script" },
-  "def": { "prefix": "def", "body": ["def ${1:nom}(${2:arg}: ${3:path}) {", "    $0", "}"], "description": "Fonction" },
-  "if": { "prefix": "if", "body": ["if ${1:\\$x} {", "    $0", "}"] },
-  "ifelse": { "prefix": "ifelse", "body": ["if ${1:\\$x} {", "    $2", "} else {", "    $0", "}"] },
-  "for": { "prefix": "for", "body": ["for ${1:f} in ${2:(ls .)} {", "    $0", "}"] },
-  "try": { "prefix": "try", "body": ["try {", "    $1", "} catch {", "    print \"erreur : \\$err.message\"", "}"] },
-  "let": { "prefix": "let", "body": ["let ${1:x} = ${0}"] }
+  "needs": {
+    "prefix": "needs",
+    "body": [
+      "needs {",
+      "    read   ${1:.}",
+      "    ${2:run    ${3:git}}",
+      "}",
+      "$0"
+    ],
+    "description": "Permissions du script (facultatif)"
+  },
+  "def": {
+    "prefix": "def",
+    "body": [
+      "def ${1:nom}(${2:arg}: ${3:path}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Fonction"
+  },
+  "if": {
+    "prefix": "if",
+    "body": [
+      "if ${1:\\$x} {",
+      "    $0",
+      "}"
+    ]
+  },
+  "ifelse": {
+    "prefix": "ifelse",
+    "body": [
+      "if ${1:\\$x} {",
+      "    $2",
+      "} else {",
+      "    $0",
+      "}"
+    ]
+  },
+  "for": {
+    "prefix": "for",
+    "body": [
+      "for ${1:f} in ${2:(ls .)} {",
+      "    $0",
+      "}"
+    ]
+  },
+  "try": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "    $1",
+      "} catch {",
+      "    print \"erreur : \\$err.message\"",
+      "}"
+    ]
+  },
+  "let": {
+    "prefix": "let",
+    "body": [
+      "let ${1:x} = ${0}"
+    ]
+  },
+  "each": {
+    "prefix": "each",
+    "body": [
+      "-> each { ${0:print .name} }"
+    ],
+    "description": "Pour chaque élément ($it)"
+  },
+  "where": {
+    "prefix": "where",
+    "body": [
+      "-> where .${1:size} > ${2:1mb}"
+    ]
+  }
 }

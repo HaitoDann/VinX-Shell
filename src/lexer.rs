@@ -123,6 +123,11 @@ impl<'a> Lexer<'a> {
         match c {
             '\n' => simple(TokenKind::Newline),
             '|' => simple(TokenKind::Pipe),
+            // `->` : flèche de pipeline (équivalent de `|`)
+            '-' if self.peek() == Some('>') && self.src[self.pos + 1..].chars().next().is_none_or(|c| c.is_whitespace()) => {
+                self.bump();
+                Ok(Some(Token { kind: TokenKind::Pipe, span: Span::new(start, self.pos) }))
+            }
             ';' => simple(TokenKind::Semi),
             ',' => simple(TokenKind::Comma),
             '{' => simple(TokenKind::LBrace),
@@ -288,6 +293,12 @@ mod tests {
     #[test]
     fn words_and_flags() {
         assert_eq!(kinds("ls -la ~/docs"), vec![w("ls"), w("-la"), w("~/docs"), TokenKind::Eof]);
+    }
+
+    #[test]
+    fn arrow_is_a_pipe() {
+        assert_eq!(kinds("ls -> first\n-> x"), vec![w("ls"), TokenKind::Pipe, w("first"), TokenKind::Newline, TokenKind::Pipe, w("x"), TokenKind::Eof]);
+        assert_eq!(kinds("a->b"), vec![w("a->b"), TokenKind::Eof]);
     }
 
     #[test]

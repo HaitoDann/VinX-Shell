@@ -10,6 +10,9 @@ use crate::ast::*;
 use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::lexer::{lex, StrPart, Token, TokenKind};
 
+/// Builtins dont les arguments sont des noms de champs.
+const FIELD_COMMANDS: &[&str] = &["sort", "select"];
+
 const KEYWORDS: &[&str] = &[
     "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try", "catch", "def", "return",
 ];
@@ -37,6 +40,9 @@ pub fn classify_word(w: &str) -> Literal {
     }
     if let Some(sz) = parse_size(w) {
         return Literal::Size(sz);
+    }
+    if let Some(ms) = crate::value::parse_duration_ms(w) {
+        return Literal::Duration(ms);
     }
     if w == "~" || w == "." || w == ".." || w.starts_with("~/") || w.starts_with('/') || w.starts_with("./") || w.starts_with("../") {
         return Literal::Path(w.to_string());
@@ -285,7 +291,7 @@ impl Parser {
                     return Err(VxsError::at(ErrorKind::Syntax, format!("nom de paramètre invalide `{pname}`"), tok.span));
                 }
                 if let Some(t) = &ty {
-                    const TYPES: &[&str] = &["any", "nothing", "bool", "int", "float", "size", "string", "path", "list", "record"];
+                    const TYPES: &[&str] = &["any", "nothing", "bool", "int", "float", "size", "duration", "date", "string", "path", "list", "record"];
                     if !TYPES.contains(&t.as_str()) {
                         return Err(VxsError::at(ErrorKind::Syntax, format!("type inconnu `{t}` (types : {})", TYPES.join(", ")), tok.span));
                     }
@@ -386,6 +392,20 @@ impl Parser {
                 let cond = cond?;
                 Ok(Element::Where { span: tok.span.to(cond.span), cond })
             }
+            // `now - 7d` en tête : une expression, pas la commande seule
+            TokenKind::Word(w) if w == "now" && matches!(&self.tokens[self.pos + 1].kind, TokenKind::Word(op) if binop(op).is_some()) => {
+                Ok(Element::Expr(self.expr()?))
+            }
+            TokenKind::Word(w) if w == "each" => {
+                self.next();
+                let var = match self.kind() {
+                    TokenKind::LBrace => None,
+                    _ => Some(self.ident("nom de variable ou `{` après each")?.0),
+                };
+                let body = self.block()?;
+                let end = self.prev_end();
+                Ok(Element::Each { var, body, span: tok.span.to(Span::new(end, end)) })
+            }
             TokenKind::Word(w) if w.starts_with('^') && w.len() > 1 => {
                 self.next();
                 self.command(w[1..].to_string(), true, tok.span)
@@ -429,6 +449,17 @@ impl Parser {
                 TokenKind::Word(w) if w.starts_with("--") && w.len() > 2 => {
                     self.next();
                     args.push(Arg::Flag { name: w[2..].to_string(), span: tok.span });
+                }
+                // `.champ` : champ de l'élément courant, sauf pour les
+                // commandes qui attendent un nom de champ (`sort .date`)
+                TokenKind::Word(w)
+                    if w.len() > 1
+                        && w.starts_with('.')
+                        && w[1..].chars().all(|c| c.is_alphanumeric() || c == '_')
+                        && !FIELD_COMMANDS.contains(&name.as_str()) =>
+                {
+                    self.next();
+                    args.push(Arg::Positional(Expr::new(ExprKind::Field(w[1..].to_string()), tok.span)));
                 }
                 TokenKind::Word(w) => {
                     self.next();
@@ -507,6 +538,18 @@ impl Parser {
                 if w == "null" {
                     self.next();
                     return Ok(Expr::new(ExprKind::Literal(Literal::Nothing), span));
+                }
+                if w == "now" {
+                    self.next();
+                    let cmd = Element::Command(Command { name: "now".into(), external: false, args: vec![], span });
+                    return Ok(Expr::new(ExprKind::Sub(Box::new(Pipeline { elements: vec![cmd], optional: false, span })), span));
+                }
+                // `.champ` : champ de l'élément courant
+                if let Some(f) = w.strip_prefix('.') {
+                    if !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        self.next();
+                        return Ok(Expr::new(ExprKind::Field(f.to_string()), span));
+                    }
                 }
                 let lit = classify_word(&w);
                 if let Literal::String(s) = &lit {

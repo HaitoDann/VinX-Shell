@@ -7,10 +7,16 @@
       "include": "#comment"
     },
     {
+      "include": "#needs-block"
+    },
+    {
       "include": "#needs"
     },
     {
       "include": "#def"
+    },
+    {
+      "include": "#each"
     },
     {
       "include": "#keyword"
@@ -23,6 +29,9 @@
     },
     {
       "include": "#variable"
+    },
+    {
+      "include": "#field"
     },
     {
       "include": "#number"
@@ -46,13 +55,13 @@
       "match": "#.*$"
     },
     "needs": {
-      "match": "^\\s*(needs)(:)(.*)$",
+      "match": "^\\s*(needs)(:|\\s+all\\b)(.*)$",
       "captures": {
         "1": {
           "name": "keyword.other.needs.vxs"
         },
         "2": {
-          "name": "punctuation.separator.vxs"
+          "name": "support.type.capability.vxs"
         },
         "3": {
           "patterns": [
@@ -116,6 +125,10 @@
         {
           "name": "constant.language.vxs",
           "match": "\\b(true|false|null)\\b"
+        },
+        {
+          "name": "support.function.builtin.vxs",
+          "match": "\\bnow\\b"
         }
       ]
     },
@@ -144,7 +157,7 @@
     },
     "number": {
       "name": "constant.numeric.vxs",
-      "match": "(?<![\\w./-])-?\\d+(\\.\\d+)?(b|kb|kib|mb|mib|gb|gib|tb|tib|ms|s|min|m|h|d)?\\b"
+      "match": "(?<![\\w./-])-?\\d+(\\.\\d+)?(b|kb|kib|mb|mib|gb|gib|tb|tib|ms|sec|s|min|h|d|w)?\\b"
     },
     "flag": {
       "name": "variable.parameter.flag.vxs",
@@ -156,19 +169,70 @@
     },
     "operator": {
       "name": "keyword.operator.vxs",
-      "match": "(?<=\\s)(==|!=|<=|>=|\\?\\?|=|<|>|\\+|-|\\*|/|\\?)(?=\\s|$)|\\|"
+      "match": "(->)|(?<=\\s)(==|!=|<=|>=|\\?\\?|=|<|>|\\+|-|\\*|/|\\?)(?=\\s|$)|\\|"
     },
     "command": {
       "patterns": [
         {
           "name": "support.function.builtin.vxs",
-          "match": "(?<=^|\\||\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help)\\b"
+          "match": "(?<=^|\\||->|\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help|clear|cls|now|sleep)\\b"
         },
         {
           "name": "entity.name.function.call.vxs",
-          "match": "(?<=^|\\||\\{|;)\\s*(?!(?:if|else|for|in|try|catch|return|exit|where|let|mut|def|and|or|not|true|false|null)\\b)\\^?[A-Za-z_][\\w.-]*"
+          "match": "(?<=^|\\||->|\\{|;)\\s*(?!(?:if|else|for|in|try|catch|return|exit|where|each|needs|let|mut|def|and|or|not|true|false|null)\\b)\\^?[A-Za-z_][\\w.-]*"
         }
       ]
+    },
+    "needs-block": {
+      "begin": "^\\s*(needs)\\s*(\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.needs.vxs"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.vxs"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.vxs"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "match": "^\\s*(read|write|run|net|env|time|memory|all)\\b",
+          "captures": {
+            "1": {
+              "name": "support.type.capability.vxs"
+            }
+          }
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#path"
+        }
+      ]
+    },
+    "each": {
+      "match": "\\b(each)\\b(?:\\s+([A-Za-z_]\\w*))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.each.vxs"
+        },
+        "2": {
+          "name": "variable.parameter.vxs"
+        }
+      }
+    },
+    "field": {
+      "name": "variable.other.member.vxs",
+      "match": "(?<![\\w/~.$])\\.[A-Za-z_]\\w*\\b"
     }
   }
 }

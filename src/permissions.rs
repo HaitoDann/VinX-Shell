@@ -27,6 +27,8 @@ pub enum Capability {
     Time(std::time::Duration),
     /// Mémoire maximale d'un programme externe, en octets (Linux).
     Memory(u64),
+    /// `needs all` : tous les droits, comme un shell classique.
+    All,
 }
 
 /// Variables d'environnement toujours transmises aux programmes externes
@@ -70,7 +72,8 @@ impl Policy {
         Policy { unrestricted: false, caps: vec![] }
     }
     pub fn from_caps(caps: Vec<Capability>) -> Self {
-        Policy { unrestricted: false, caps }
+        let unrestricted = caps.contains(&Capability::All);
+        Policy { unrestricted, caps }
     }
     pub fn is_unrestricted(&self) -> bool {
         self.unrestricted
@@ -88,7 +91,7 @@ impl Policy {
             Capability::FsRead(p) | Capability::FsWrite(p) => real.starts_with(p),
             _ => false,
         });
-        if ok { Ok(()) } else { Err(denied(format!("lecture de {} (ajoutez `fs.read …` dans needs:)", real.display()))) }
+        if ok { Ok(()) } else { Err(denied(format!("lecture de {} (ajoutez `read …` dans needs)", real.display()))) }
     }
 
     pub fn check_write(&self, path: &Path) -> Result<()> {
@@ -97,7 +100,7 @@ impl Policy {
         }
         let real = resolve(path);
         let ok = self.caps.iter().any(|c| matches!(c, Capability::FsWrite(p) if real.starts_with(p)));
-        if ok { Ok(()) } else { Err(denied(format!("écriture dans {} (ajoutez `fs.write …` dans needs:)", real.display()))) }
+        if ok { Ok(()) } else { Err(denied(format!("écriture dans {} (ajoutez `write …` dans needs)", real.display()))) }
     }
 
     /// Une variable d'environnement est-elle visible pour ce script ?
@@ -136,7 +139,7 @@ impl Policy {
         if ok {
             Ok(())
         } else {
-            Err(denied(format!("exécution de `{program}` (ajoutez `proc.exec [{program}]` dans needs:)")))
+            Err(denied(format!("exécution de `{program}` (ajoutez `run {program}` dans needs)")))
         }
     }
 }
@@ -196,9 +199,10 @@ pub fn expand(path: &str, cwd: &Path, home: &Path) -> PathBuf {
     normalize(&cwd.join(p))
 }
 
-/// Cherche une ligne `needs:` comme première ligne significative.
-/// Renvoie (contenu après `needs:`, position) et le source où cette ligne
-/// est remplacée par des espaces (les positions restent valides).
+/// Cherche la déclaration des permissions, première instruction du script :
+/// `needs { read ~/a … }`, `needs all` ou l'ancienne ligne `needs: …`.
+/// Renvoie (permissions sous forme `fs.read …, proc.exec […]`, position) et
+/// le source où la déclaration est remplacée par des espaces.
 pub fn extract_needs(src: &str) -> (Option<(String, Span)>, String) {
     let mut offset = 0;
     for line in src.split_inclusive('\n') {
@@ -207,19 +211,60 @@ pub fn extract_needs(src: &str) -> (Option<(String, Span)>, String) {
             offset += line.len();
             continue;
         }
+        let lead = line.len() - line.trim_start().len();
+        // ancienne forme : `needs: a, b`
         if let Some(rest) = t.strip_prefix("needs:") {
-            let lead = line.len() - line.trim_start().len();
-            let body_len = line.trim_end_matches(['\n', '\r']).len();
-            let span = Span::new(offset + lead, offset + body_len);
-            let mut out = String::with_capacity(src.len());
-            out.push_str(&src[..offset]);
-            out.push_str(&" ".repeat(body_len));
-            out.push_str(&src[offset + body_len..]);
-            return (Some((rest.trim().to_string(), span)), out);
+            let end = offset + line.trim_end_matches(['\n', '\r']).len();
+            return (Some((rest.trim().to_string(), Span::new(offset + lead, end))), blank(src, offset, end));
+        }
+        let Some(rest) = t.strip_prefix("needs") else { break };
+        let rest = rest.trim_start();
+        // `needs all`
+        if rest == "all" || rest.starts_with("all ") || rest.starts_with("all#") {
+            let end = offset + line.trim_end_matches(['\n', '\r']).len();
+            return (Some(("all".into(), Span::new(offset + lead, end))), blank(src, offset, end));
+        }
+        // `needs { … }`, sur une ou plusieurs lignes
+        if rest.starts_with('{') {
+            let open = offset + line.find('{').unwrap();
+            let Some(close) = src[open..].find('}').map(|i| open + i) else {
+                return (Some(("{".into(), Span::new(offset + lead, src.len()))), blank(src, offset, src.len()));
+            };
+            let items: Vec<String> = src[open + 1..close]
+                .split(['\n', ';'])
+                .map(|l| l.split('#').next().unwrap_or("").trim())
+                .filter(|l| !l.is_empty())
+                .map(translate_need)
+                .collect();
+            return (Some((items.join(", "), Span::new(offset + lead, close + 1))), blank(src, offset, close + 1));
         }
         break;
     }
     (None, src.to_string())
+}
+
+/// Remplace une zone par des espaces en gardant les retours à la ligne
+/// (les numéros de ligne des erreurs restent justes).
+fn blank(src: &str, from: usize, to: usize) -> String {
+    let mut out = String::with_capacity(src.len());
+    out.push_str(&src[..from]);
+    out.extend(src[from..to].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+    out.push_str(&src[to..]);
+    out
+}
+
+/// Une ligne du bloc `needs { … }` vers la forme `fs.read …, proc.exec […]`.
+fn translate_need(line: &str) -> String {
+    let (verb, arg) = line.split_once(char::is_whitespace).map_or((line, ""), |(a, b)| (a, b.trim()));
+    let list = || arg.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+    match verb {
+        "read" => list().iter().map(|p| format!("fs.read {p}")).collect::<Vec<_>>().join(", "),
+        "write" => list().iter().map(|p| format!("fs.write {p}")).collect::<Vec<_>>().join(", "),
+        "run" => format!("proc.exec [{}]", list().join(", ")),
+        "env" => format!("env [{}]", list().join(", ")),
+        "net" if arg.is_empty() => "net.all".into(),
+        _ => line.to_string(),
+    }
 }
 
 /// Analyse le contenu d'une ligne `needs:`.
@@ -257,22 +302,23 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
                 let inner = arg.strip_prefix('[').and_then(|a| a.strip_suffix(']')).unwrap_or(arg);
                 let list: Vec<String> = inner.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
                 if list.is_empty() {
-                    return Err(VxsError::new(ErrorKind::Syntax, "`proc.exec` attend une liste de programmes, ex. proc.exec [git, ls]"));
+                    return Err(VxsError::new(ErrorKind::Syntax, "`run` attend une liste de programmes, ex. run git, ls"));
                 }
                 Capability::ProcExec(list)
             }
+            "all" if arg.is_empty() => Capability::All,
             "net.none" if arg.is_empty() => Capability::NetNone,
             "net.all" if arg.is_empty() => Capability::NetAll,
             "env" => {
                 let inner = arg.strip_prefix('[').and_then(|a| a.strip_suffix(']')).unwrap_or(arg);
                 let list: Vec<String> = inner.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
                 if list.is_empty() || list.iter().any(|v| v != "*" && !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-                    return Err(VxsError::new(ErrorKind::Syntax, "`env` attend des noms de variables, ex. env [AWS_PROFILE, EDITOR]"));
+                    return Err(VxsError::new(ErrorKind::Syntax, "`env` attend des noms de variables, ex. env AWS_PROFILE, EDITOR"));
                 }
                 Capability::Env(list)
             }
             "time" => Capability::Time(
-                parse_duration(arg).ok_or_else(|| VxsError::new(ErrorKind::Syntax, "`time` attend une durée, ex. time 30s, time 5m"))?,
+                parse_duration(arg).ok_or_else(|| VxsError::new(ErrorKind::Syntax, "`time` attend une durée, ex. time 30s, time 5min"))?,
             ),
             "memory" => Capability::Memory(
                 crate::parser::parse_size(arg)
@@ -282,14 +328,14 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
             _ => {
                 return Err(VxsError::new(
                     ErrorKind::Syntax,
-                    format!("permission inconnue `{item}` (connues : fs.read, fs.write, proc.exec, net.none, net.all, env, time, memory)"),
+                    format!("permission inconnue `{item}` (connues : read, write, run, net, env, time, memory, all)"),
                 ))
             }
         });
     }
     let has = |c: &Capability| caps.iter().any(|x| std::mem::discriminant(x) == std::mem::discriminant(c));
     if has(&Capability::NetNone) && has(&Capability::NetAll) {
-        return Err(VxsError::new(ErrorKind::Syntax, "net.none et net.all sont contradictoires"));
+        return Err(VxsError::new(ErrorKind::Syntax, "net.none et net sont contradictoires"));
     }
     Ok(caps)
 }
