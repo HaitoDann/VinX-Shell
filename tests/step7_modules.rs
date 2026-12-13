@@ -115,7 +115,7 @@ fn main_receives_typed_arguments() {
     assert!(help.contains("--fin <string>        (défaut : !)"), "{help}");
     // un chemin est relatif au dossier courant
     let out = script(d.path(), "def main(p: path) { print $p }", &["sous/x"]).unwrap();
-    assert_eq!(out.trim(), d.path().join("sous/x").to_string_lossy());
+    assert_eq!(out.trim(), d.path().join("sous").join("x").to_string_lossy());
 }
 
 #[test]
