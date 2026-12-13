@@ -119,3 +119,13 @@ fn formats_open_and_save() {
         "4\n"
     );
 }
+
+#[test]
+fn range_and_modulo() {
+    assert_eq!(run("range 1 4 -> join \",\""), "1,2,3,4\n");
+    assert_eq!(run("range 0 10 5 -> join \",\""), "0,5,10\n");
+    assert_eq!(run("range 1 100 -> sum"), "5050\n");
+    assert_eq!(run("print (7 % 3) (-7 % 3) (7.5 % 2)"), "1 2 1.5\n");
+    assert_eq!(fail("5 % 0").kind, ErrorKind::Type);
+    assert_eq!(fail("range 1 5 0").kind, ErrorKind::Syntax);
+}

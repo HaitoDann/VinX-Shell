@@ -10,6 +10,7 @@ use crate::value::Value;
 use std::cmp::Ordering;
 
 pub const NAMES: &[&str] = &[
+    "range",
     // texte
     "split",
     "join",
@@ -57,6 +58,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "max" => max,
         "round" => round,
         "reverse" => reverse,
+        "range" => range,
         "uniq" => uniq,
         "last" => last,
         "skip" => skip,
@@ -444,6 +446,41 @@ fn round(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> 
 }
 
 // ---------- listes ----------
+
+/// `range 1 10` : entiers de 1 à 10 inclus ; `range 0 100 10` : avec un pas.
+fn range(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("range", args, &[])?;
+    let ints: Vec<i64> = vals
+        .iter()
+        .map(|(v, s)| match v {
+            Value::Int(i) => Ok(*i),
+            o => Err(VxsError::at(
+                ErrorKind::Type,
+                format!("`range` attend des entiers, reçu {}", o.type_name()),
+                *s,
+            )),
+        })
+        .collect::<Result<_>>()?;
+    let (a, b, step) = match ints.as_slice() {
+        [a, b] => (*a, *b, 1),
+        [a, b, s] if *s > 0 => (*a, *b, *s),
+        _ => {
+            return Err(VxsError::new(
+                ErrorKind::Syntax,
+                "usage : range début fin [pas>0]",
+            ))
+        }
+    };
+    if (b - a) / step > 50_000_000 {
+        return Err(VxsError::new(
+            ErrorKind::User,
+            "`range` : plus de 50 millions d'éléments",
+        ));
+    }
+    Ok(Value::List(
+        (a..=b).step_by(step as usize).map(Value::Int).collect(),
+    ))
+}
 
 fn reverse(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("reverse", args, &[])?;

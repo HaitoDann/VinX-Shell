@@ -125,6 +125,7 @@ fn binop(w: &str) -> Option<(BinOp, u8)> {
         "-" => (BinOp::Sub, 5),
         "*" => (BinOp::Mul, 6),
         "/" => (BinOp::Div, 6),
+        "%" => (BinOp::Rem, 6),
         _ => return None,
     })
 }

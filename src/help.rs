@@ -47,6 +47,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("avg", "… -> avg [.champ]", "Moyenne.", &["ls . -> avg .size"]),
     ("min", "… -> min [.champ]", "Plus petite valeur.", &["[4, 2, 8] -> min"]),
     ("max", "… -> max [.champ]", "Plus grande valeur.", &["ls . -> max .modified"]),
+    ("range", "range début fin [pas]", "Liste des entiers de début à fin inclus.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
     ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),

@@ -1,0 +1,2 @@
+# 4. Lancer 300 fois un programme externe
+range 1 300 -> each { ^git --version } -> length

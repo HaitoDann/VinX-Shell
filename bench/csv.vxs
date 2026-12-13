@@ -1,0 +1,7 @@
+# 3. Données : total des ventes par ville (CSV de 200 000 lignes)
+open donnees/ventes.csv
+    -> group-by .ville
+    -> each { {ville: .group, total: (.items -> sum .montant)} }
+    -> sort .total --desc
+    -> first
+    -> select .ville

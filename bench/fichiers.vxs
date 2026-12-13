@@ -1,0 +1,2 @@
+# 2. Fichiers : taille totale des .log de plus de 2 ko
+ls donnees/fichiers -> where (.name -> ends-with ".log") and .size > 2kb -> sum .size -> into int

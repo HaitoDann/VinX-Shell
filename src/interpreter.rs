@@ -1209,6 +1209,8 @@ impl Interpreter {
         // Attente active courte : permet Ctrl-C et la limite de temps.
         // Un programme interactif (sortie non capturée) reçoit lui-même le
         // Ctrl-C du terminal et décide quoi en faire (vim l'ignore, par ex.).
+        // l'attente commence très courte (programmes rapides) puis s'allonge
+        let mut pause = Duration::from_micros(20);
         let mut interrupted = false;
         let status = loop {
             match child.try_wait() {
@@ -1235,7 +1237,8 @@ impl Interpreter {
                     )
                 });
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(5));
         };
         if interrupted && !status.success() {
             return Err(VxsError::new(
@@ -1555,6 +1558,14 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Float(a), Float(b)) => Float(a / b),
             (Int(a), Float(b)) => Float(*a as f64 / b),
             (Float(a), Int(b)) => Float(a / *b as f64),
+            _ => return Err(type_err(&l, &r)),
+        },
+        BinOp::Rem => match (&l, &r) {
+            (_, Int(0)) => return Err(VxsError::new(ErrorKind::Type, "division par zéro")),
+            (Int(a), Int(b)) => Int(a.checked_rem_euclid(*b).ok_or_else(overflow)?),
+            (Float(a), Float(b)) => Float(a.rem_euclid(*b)),
+            (Int(a), Float(b)) => Float((*a as f64).rem_euclid(*b)),
+            (Float(a), Int(b)) => Float(a.rem_euclid(*b as f64)),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::And | BinOp::Or | BinOp::Coalesce => unreachable!("géré avec court-circuit"),
