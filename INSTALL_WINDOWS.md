@@ -97,7 +97,7 @@ vxs bonjour.vxs C:\Windows
 
 VXS refuse : « refusé : lecture de C:\Windows (ajoutez `read …` dans needs) ». Le programme n'a déclaré que `read ~` et ne peut rien lire d'autre. Ajoutez `read C:\Windows` dans le bloc `needs` et relancez : cette fois, ça passe.
 
-Essayez ensuite de supprimer le bloc `needs` et de mettre `write ~` à la place de `read ~` : `vxs check bonjour.vxs` vous explique ce qui change.
+Lancez aussi `vxs check bonjour.vxs` : il vérifie le programme sans l'exécuter, et si vous supprimez le bloc `needs`, il vous propose celui qui convient.
 
 ## 6. Voir un programme complet
 
