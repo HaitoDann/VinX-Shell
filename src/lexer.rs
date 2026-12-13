@@ -20,14 +20,21 @@ use crate::error::{ErrorKind, Result, Span, VxsError};
 pub enum StrPart {
     Lit(String),
     /// `$nom`, `$nom.champ` ou `${nom}` dans une chaîne entre guillemets doubles.
-    Var { name: String, path: Vec<String>, span: Span },
+    Var {
+        name: String,
+        path: Vec<String>,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Word(String),
     Str(Vec<StrPart>),
-    Var { name: String, path: Vec<String> },
+    Var {
+        name: String,
+        path: Vec<String>,
+    },
     Pipe,
     Newline,
     Semi,
@@ -53,7 +60,11 @@ pub struct Token {
 
 /// Caractères qui terminent un mot nu.
 fn is_delim(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '|' | ';' | ',' | '{' | '}' | '(' | ')' | '[' | ']' | '"' | '\'')
+    c.is_whitespace()
+        || matches!(
+            c,
+            '|' | ';' | ',' | '{' | '}' | '(' | ')' | '[' | ']' | '"' | '\''
+        )
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -118,15 +129,30 @@ impl<'a> Lexer<'a> {
             }
         }
         let start = self.pos;
-        let Some(c) = self.bump() else { return Ok(None) };
-        let simple = |k| Ok(Some(Token { kind: k, span: Span::new(start, start + 1) }));
+        let Some(c) = self.bump() else {
+            return Ok(None);
+        };
+        let simple = |k| {
+            Ok(Some(Token {
+                kind: k,
+                span: Span::new(start, start + 1),
+            }))
+        };
         match c {
             '\n' => simple(TokenKind::Newline),
             '|' => simple(TokenKind::Pipe),
             // `->` : flèche de pipeline (équivalent de `|`)
-            '-' if self.peek() == Some('>') && self.src[self.pos + 1..].chars().next().is_none_or(|c| c.is_whitespace()) => {
+            '-' if self.peek() == Some('>')
+                && self.src[self.pos + 1..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace()) =>
+            {
                 self.bump();
-                Ok(Some(Token { kind: TokenKind::Pipe, span: Span::new(start, self.pos) }))
+                Ok(Some(Token {
+                    kind: TokenKind::Pipe,
+                    span: Span::new(start, self.pos),
+                }))
             }
             ';' => simple(TokenKind::Semi),
             ',' => simple(TokenKind::Comma),
@@ -140,7 +166,10 @@ impl<'a> Lexer<'a> {
                 while self.peek().is_some_and(|c| c != '\n') {
                     self.bump();
                 }
-                Ok(Some(Token { kind: TokenKind::Comment, span: Span::new(start, self.pos) }))
+                Ok(Some(Token {
+                    kind: TokenKind::Comment,
+                    span: Span::new(start, self.pos),
+                }))
             }
             '\'' => {
                 let body_start = self.pos;
@@ -158,7 +187,10 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 let text = self.src[body_start..self.pos - 1].to_string();
-                Ok(Some(Token { kind: TokenKind::Str(vec![StrPart::Lit(text)]), span: Span::new(start, self.pos) }))
+                Ok(Some(Token {
+                    kind: TokenKind::Str(vec![StrPart::Lit(text)]),
+                    span: Span::new(start, self.pos),
+                }))
             }
             '"' => self.string(start).map(Some),
             '$' => {
@@ -171,14 +203,20 @@ impl<'a> Lexer<'a> {
                 }
                 let name = self.ident();
                 let path = self.field_path();
-                Ok(Some(Token { kind: TokenKind::Var { name, path }, span: Span::new(start, self.pos) }))
+                Ok(Some(Token {
+                    kind: TokenKind::Var { name, path },
+                    span: Span::new(start, self.pos),
+                }))
             }
             _ => {
                 while self.peek().is_some_and(|c| !is_delim(c)) {
                     self.bump();
                 }
                 let w = self.src[start..self.pos].to_string();
-                Ok(Some(Token { kind: TokenKind::Word(w), span: Span::new(start, self.pos) }))
+                Ok(Some(Token {
+                    kind: TokenKind::Word(w),
+                    span: Span::new(start, self.pos),
+                }))
             }
         }
     }
@@ -188,7 +226,11 @@ impl<'a> Lexer<'a> {
         let mut lit = String::new();
         loop {
             let Some(c) = self.bump() else {
-                return Err(VxsError::at(ErrorKind::Syntax, "chaîne \"…\" non terminée", Span::new(start, self.pos)));
+                return Err(VxsError::at(
+                    ErrorKind::Syntax,
+                    "chaîne \"…\" non terminée",
+                    Span::new(start, self.pos),
+                ));
             };
             match c {
                 '"' => break,
@@ -199,13 +241,11 @@ impl<'a> Lexer<'a> {
                         Some('t') => '\t',
                         Some('0') => '\0',
                         Some(c @ ('\\' | '"' | '{' | '}' | '$')) => c,
-                        _ => {
-                            return Err(VxsError::at(
-                                ErrorKind::Syntax,
-                                "échappement inconnu (autorisés : \\n \\t \\0 \\\\ \\\" \\{ \\} \\$)",
-                                Span::new(self.pos.saturating_sub(2), self.pos),
-                            ))
-                        }
+                        _ => return Err(VxsError::at(
+                            ErrorKind::Syntax,
+                            "échappement inconnu (autorisés : \\n \\t \\0 \\\\ \\\" \\{ \\} \\$)",
+                            Span::new(self.pos.saturating_sub(2), self.pos),
+                        )),
                     });
                 }
                 '$' if self.peek() == Some('{') || self.peek().is_some_and(is_ident_start) => {
@@ -233,7 +273,11 @@ impl<'a> Lexer<'a> {
                     if !lit.is_empty() {
                         parts.push(StrPart::Lit(std::mem::take(&mut lit)));
                     }
-                    parts.push(StrPart::Var { name, path, span: Span::new(vstart, self.pos) });
+                    parts.push(StrPart::Var {
+                        name,
+                        path,
+                        span: Span::new(vstart, self.pos),
+                    });
                 }
                 c => lit.push(c),
             }
@@ -241,7 +285,10 @@ impl<'a> Lexer<'a> {
         if !lit.is_empty() || parts.is_empty() {
             parts.push(StrPart::Lit(lit));
         }
-        Ok(Token { kind: TokenKind::Str(parts), span: Span::new(start, self.pos) })
+        Ok(Token {
+            kind: TokenKind::Str(parts),
+            span: Span::new(start, self.pos),
+        })
     }
 }
 
@@ -254,7 +301,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
             out.push(t);
         }
     }
-    out.push(Token { kind: TokenKind::Eof, span: Span::new(src.len(), src.len()) });
+    out.push(Token {
+        kind: TokenKind::Eof,
+        span: Span::new(src.len(), src.len()),
+    });
     Ok(out)
 }
 
@@ -271,7 +321,10 @@ pub fn lex_tolerant(src: &str) -> Vec<Token> {
             Err(e) => {
                 let end = src[before..].find('\n').map_or(src.len(), |i| before + i);
                 let start = e.span.map_or(before, |s| s.start).min(end);
-                out.push(Token { kind: TokenKind::Error(e.message), span: Span::new(start, end) });
+                out.push(Token {
+                    kind: TokenKind::Error(e.message),
+                    span: Span::new(start, end),
+                });
                 lx.pos = end.max(before + 1).min(src.len());
             }
         }
@@ -292,12 +345,26 @@ mod tests {
 
     #[test]
     fn words_and_flags() {
-        assert_eq!(kinds("ls -la ~/docs"), vec![w("ls"), w("-la"), w("~/docs"), TokenKind::Eof]);
+        assert_eq!(
+            kinds("ls -la ~/docs"),
+            vec![w("ls"), w("-la"), w("~/docs"), TokenKind::Eof]
+        );
     }
 
     #[test]
     fn arrow_is_a_pipe() {
-        assert_eq!(kinds("ls -> first\n-> x"), vec![w("ls"), TokenKind::Pipe, w("first"), TokenKind::Newline, TokenKind::Pipe, w("x"), TokenKind::Eof]);
+        assert_eq!(
+            kinds("ls -> first\n-> x"),
+            vec![
+                w("ls"),
+                TokenKind::Pipe,
+                w("first"),
+                TokenKind::Newline,
+                TokenKind::Pipe,
+                w("x"),
+                TokenKind::Eof
+            ]
+        );
         assert_eq!(kinds("a->b"), vec![w("a->b"), TokenKind::Eof]);
     }
 
@@ -305,7 +372,15 @@ mod tests {
     fn pipeline_and_operators() {
         assert_eq!(
             kinds("ls | where size > 1mb"),
-            vec![w("ls"), TokenKind::Pipe, w("where"), w("size"), w(">"), w("1mb"), TokenKind::Eof]
+            vec![
+                w("ls"),
+                TokenKind::Pipe,
+                w("where"),
+                w("size"),
+                w(">"),
+                w("1mb"),
+                TokenKind::Eof
+            ]
         );
     }
 
@@ -313,7 +388,13 @@ mod tests {
     fn variable_with_fields() {
         assert_eq!(
             kinds("$f.size"),
-            vec![TokenKind::Var { name: "f".into(), path: vec!["size".into()] }, TokenKind::Eof]
+            vec![
+                TokenKind::Var {
+                    name: "f".into(),
+                    path: vec!["size".into()]
+                },
+                TokenKind::Eof
+            ]
         );
     }
 
@@ -321,27 +402,44 @@ mod tests {
     fn dangerous_string_stays_one_token() {
         let k = kinds(r#"cp "a; rm -rf ~" x"#);
         assert_eq!(k.len(), 4);
-        assert_eq!(k[1], TokenKind::Str(vec![StrPart::Lit("a; rm -rf ~".into())]));
+        assert_eq!(
+            k[1],
+            TokenKind::Str(vec![StrPart::Lit("a; rm -rf ~".into())])
+        );
     }
 
     #[test]
     fn interpolation() {
         let k = kinds(r#""salut $nom.court !""#);
-        let TokenKind::Str(parts) = &k[0] else { panic!() };
+        let TokenKind::Str(parts) = &k[0] else {
+            panic!()
+        };
         assert_eq!(parts.len(), 3);
-        assert!(matches!(&parts[1], StrPart::Var { name, path, .. } if name == "nom" && path == &["court"]));
+        assert!(
+            matches!(&parts[1], StrPart::Var { name, path, .. } if name == "nom" && path == &["court"])
+        );
     }
 
     #[test]
     fn escapes_and_raw_strings() {
-        assert_eq!(kinds(r#""a{b}\$x 5$\n""#)[0], TokenKind::Str(vec![StrPart::Lit("a{b}$x 5$\n".into())]));
-        assert_eq!(kinds("'pas $interp'")[0], TokenKind::Str(vec![StrPart::Lit("pas $interp".into())]));
+        assert_eq!(
+            kinds(r#""a{b}\$x 5$\n""#)[0],
+            TokenKind::Str(vec![StrPart::Lit("a{b}$x 5$\n".into())])
+        );
+        assert_eq!(
+            kinds("'pas $interp'")[0],
+            TokenKind::Str(vec![StrPart::Lit("pas $interp".into())])
+        );
     }
 
     #[test]
     fn braced_interpolation() {
-        let TokenKind::Str(parts) = &kinds(r#""${nom}.txt""#)[0] else { panic!() };
-        assert!(matches!(&parts[0], StrPart::Var { name, path, .. } if name == "nom" && path.is_empty()));
+        let TokenKind::Str(parts) = &kinds(r#""${nom}.txt""#)[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(&parts[0], StrPart::Var { name, path, .. } if name == "nom" && path.is_empty())
+        );
         assert_eq!(parts[1], StrPart::Lit(".txt".into()));
     }
 
@@ -373,6 +471,8 @@ mod tests {
         let toks = lex_tolerant("print \"non fini\nls");
         assert!(toks.iter().any(|t| matches!(t.kind, TokenKind::Error(_))));
         assert!(toks.iter().any(|t| t.kind == w("ls")));
-        assert!(lex_tolerant("x # c").iter().any(|t| t.kind == TokenKind::Comment));
+        assert!(lex_tolerant("x # c")
+            .iter()
+            .any(|t| t.kind == TokenKind::Comment));
     }
 }

@@ -29,15 +29,40 @@ pub enum Capability {
     Memory(u64),
     /// `needs all` : tous les droits, comme un shell classique.
     All,
+    /// `web api.exemple.fr, *.exemple.org` : sites joignables par `http`.
+    Web(Vec<String>),
 }
 
 /// Variables d'environnement toujours transmises aux programmes externes
 /// d'un script : le strict nécessaire pour qu'ils fonctionnent.
 pub const BASE_ENV: &[&str] = &[
-    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TERM", "TZ", "TMPDIR", "COLORTERM", "NO_COLOR",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LANGUAGE",
+    "TERM",
+    "TZ",
+    "TMPDIR",
+    "COLORTERM",
+    "NO_COLOR",
     // Windows
-    "SYSTEMROOT", "WINDIR", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC",
-    "PROGRAMDATA", "PROGRAMFILES", "SYSTEMDRIVE", "USERNAME", "COMPUTERNAME", "NUMBER_OF_PROCESSORS",
+    "SYSTEMROOT",
+    "WINDIR",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "COMSPEC",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "SYSTEMDRIVE",
+    "USERNAME",
+    "COMPUTERNAME",
+    "NUMBER_OF_PROCESSORS",
 ];
 
 /// Durée : `500ms`, `30s`, `5m`, `2h`, `1d`.
@@ -65,11 +90,17 @@ pub struct Policy {
 impl Policy {
     /// Tous les droits (REPL).
     pub fn unrestricted() -> Self {
-        Policy { unrestricted: true, caps: vec![] }
+        Policy {
+            unrestricted: true,
+            caps: vec![],
+        }
     }
     /// Aucun droit (script sans `needs:`).
     pub fn deny_all() -> Self {
-        Policy { unrestricted: false, caps: vec![] }
+        Policy {
+            unrestricted: false,
+            caps: vec![],
+        }
     }
     pub fn from_caps(caps: Vec<Capability>) -> Self {
         let unrestricted = caps.contains(&Capability::All);
@@ -91,7 +122,14 @@ impl Policy {
             Capability::FsRead(p) | Capability::FsWrite(p) => real.starts_with(p),
             _ => false,
         });
-        if ok { Ok(()) } else { Err(denied(format!("lecture de {} (ajoutez `read …` dans needs)", real.display()))) }
+        if ok {
+            Ok(())
+        } else {
+            Err(denied(format!(
+                "lecture de {} (ajoutez `read …` dans needs)",
+                real.display()
+            )))
+        }
     }
 
     pub fn check_write(&self, path: &Path) -> Result<()> {
@@ -99,8 +137,18 @@ impl Policy {
             return Ok(());
         }
         let real = resolve(path);
-        let ok = self.caps.iter().any(|c| matches!(c, Capability::FsWrite(p) if real.starts_with(p)));
-        if ok { Ok(()) } else { Err(denied(format!("écriture dans {} (ajoutez `write …` dans needs)", real.display()))) }
+        let ok = self
+            .caps
+            .iter()
+            .any(|c| matches!(c, Capability::FsWrite(p) if real.starts_with(p)));
+        if ok {
+            Ok(())
+        } else {
+            Err(denied(format!(
+                "écriture dans {} (ajoutez `write …` dans needs)",
+                real.display()
+            )))
+        }
     }
 
     /// Une variable d'environnement est-elle visible pour ce script ?
@@ -111,7 +159,10 @@ impl Policy {
         let upper = name.to_ascii_uppercase();
         BASE_ENV.contains(&upper.as_str())
             || upper.starts_with("LC_")
-            || self.caps.iter().any(|c| matches!(c, Capability::Env(l) if l.iter().any(|v| v == "*" || v == name)))
+            || self
+                .caps
+                .iter()
+                .any(|c| matches!(c, Capability::Env(l) if l.iter().any(|v| v == "*" || v == name)))
     }
 
     pub fn time_limit(&self) -> Option<std::time::Duration> {
@@ -139,7 +190,36 @@ impl Policy {
         if ok {
             Ok(())
         } else {
-            Err(denied(format!("exécution de `{program}` (ajoutez `run {program}` dans needs)")))
+            Err(denied(format!(
+                "exécution de `{program}` (ajoutez `run {program}` dans needs)"
+            )))
+        }
+    }
+}
+
+impl Policy {
+    /// `http` peut-il joindre ce site ? (`web hôte`, `web *.domaine` ou `net`)
+    pub fn check_web(&self, host: &str) -> Result<()> {
+        if self.unrestricted || self.caps.contains(&Capability::NetAll) {
+            return Ok(());
+        }
+        let host = host.to_ascii_lowercase();
+        let ok = self.caps.iter().any(|c| match c {
+            Capability::Web(list) => list.iter().any(|h| {
+                let h = h.to_ascii_lowercase();
+                h == "*"
+                    || h == host
+                    || h.strip_prefix("*.")
+                        .is_some_and(|d| host == d || host.ends_with(&format!(".{d}")))
+            }),
+            _ => false,
+        });
+        if ok {
+            Ok(())
+        } else {
+            Err(denied(format!(
+                "accès web à {host} (ajoutez `web {host}` dans needs)"
+            )))
         }
     }
 }
@@ -177,7 +257,10 @@ pub fn resolve(path: &Path) -> PathBuf {
             }
             return out;
         }
-        match (existing.file_name().map(|s| s.to_os_string()), existing.parent()) {
+        match (
+            existing.file_name().map(|s| s.to_os_string()),
+            existing.parent(),
+        ) {
             (Some(name), Some(parent)) => {
                 rest.push(name);
                 existing = parent.to_path_buf();
@@ -191,7 +274,13 @@ pub fn resolve(path: &Path) -> PathBuf {
 pub fn expand(path: &str, cwd: &Path, home: &Path) -> PathBuf {
     let p = if path == "~" {
         home.to_path_buf()
-    } else if let Some(rest) = path.strip_prefix("~/").or_else(|| if cfg!(windows) { path.strip_prefix("~\\") } else { None }) {
+    } else if let Some(rest) = path.strip_prefix("~/").or_else(|| {
+        if cfg!(windows) {
+            path.strip_prefix("~\\")
+        } else {
+            None
+        }
+    }) {
         home.join(rest)
     } else {
         PathBuf::from(path)
@@ -215,20 +304,31 @@ pub fn extract_needs(src: &str) -> (Option<(String, Span)>, String) {
         // ancienne forme : `needs: a, b`
         if let Some(rest) = t.strip_prefix("needs:") {
             let end = offset + line.trim_end_matches(['\n', '\r']).len();
-            return (Some((rest.trim().to_string(), Span::new(offset + lead, end))), blank(src, offset, end));
+            return (
+                Some((rest.trim().to_string(), Span::new(offset + lead, end))),
+                blank(src, offset, end),
+            );
         }
-        let Some(rest) = t.strip_prefix("needs") else { break };
+        let Some(rest) = t.strip_prefix("needs") else {
+            break;
+        };
         let rest = rest.trim_start();
         // `needs all`
         if rest == "all" || rest.starts_with("all ") || rest.starts_with("all#") {
             let end = offset + line.trim_end_matches(['\n', '\r']).len();
-            return (Some(("all".into(), Span::new(offset + lead, end))), blank(src, offset, end));
+            return (
+                Some(("all".into(), Span::new(offset + lead, end))),
+                blank(src, offset, end),
+            );
         }
         // `needs { … }`, sur une ou plusieurs lignes
         if rest.starts_with('{') {
             let open = offset + line.find('{').unwrap();
             let Some(close) = src[open..].find('}').map(|i| open + i) else {
-                return (Some(("{".into(), Span::new(offset + lead, src.len()))), blank(src, offset, src.len()));
+                return (
+                    Some(("{".into(), Span::new(offset + lead, src.len()))),
+                    blank(src, offset, src.len()),
+                );
             };
             let items: Vec<String> = src[open + 1..close]
                 .split(['\n', ';'])
@@ -236,7 +336,10 @@ pub fn extract_needs(src: &str) -> (Option<(String, Span)>, String) {
                 .filter(|l| !l.is_empty())
                 .map(translate_need)
                 .collect();
-            return (Some((items.join(", "), Span::new(offset + lead, close + 1))), blank(src, offset, close + 1));
+            return (
+                Some((items.join(", "), Span::new(offset + lead, close + 1))),
+                blank(src, offset, close + 1),
+            );
         }
         break;
     }
@@ -248,20 +351,40 @@ pub fn extract_needs(src: &str) -> (Option<(String, Span)>, String) {
 fn blank(src: &str, from: usize, to: usize) -> String {
     let mut out = String::with_capacity(src.len());
     out.push_str(&src[..from]);
-    out.extend(src[from..to].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+    out.extend(
+        src[from..to]
+            .chars()
+            .map(|c| if c == '\n' { '\n' } else { ' ' }),
+    );
     out.push_str(&src[to..]);
     out
 }
 
 /// Une ligne du bloc `needs { … }` vers la forme `fs.read …, proc.exec […]`.
 fn translate_need(line: &str) -> String {
-    let (verb, arg) = line.split_once(char::is_whitespace).map_or((line, ""), |(a, b)| (a, b.trim()));
-    let list = || arg.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+    let (verb, arg) = line
+        .split_once(char::is_whitespace)
+        .map_or((line, ""), |(a, b)| (a, b.trim()));
+    let list = || {
+        arg.split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+    };
     match verb {
-        "read" => list().iter().map(|p| format!("fs.read {p}")).collect::<Vec<_>>().join(", "),
-        "write" => list().iter().map(|p| format!("fs.write {p}")).collect::<Vec<_>>().join(", "),
+        "read" => list()
+            .iter()
+            .map(|p| format!("fs.read {p}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        "write" => list()
+            .iter()
+            .map(|p| format!("fs.write {p}"))
+            .collect::<Vec<_>>()
+            .join(", "),
         "run" => format!("proc.exec [{}]", list().join(", ")),
         "env" => format!("env [{}]", list().join(", ")),
+        "web" => format!("web [{}]", list().join(", ")),
         "net" if arg.is_empty() => "net.all".into(),
         _ => line.to_string(),
     }
@@ -288,10 +411,15 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
 
     let mut caps = Vec::new();
     for item in items.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let (name, arg) = item.split_once(char::is_whitespace).map_or((item, ""), |(a, b)| (a, b.trim()));
+        let (name, arg) = item
+            .split_once(char::is_whitespace)
+            .map_or((item, ""), |(a, b)| (a, b.trim()));
         let need_path = || -> Result<PathBuf> {
             if arg.is_empty() || arg.contains(char::is_whitespace) {
-                return Err(VxsError::new(ErrorKind::Syntax, format!("`{name}` attend un seul chemin")));
+                return Err(VxsError::new(
+                    ErrorKind::Syntax,
+                    format!("`{name}` attend un seul chemin"),
+                ));
             }
             Ok(resolve(&expand(arg, cwd, home)))
         };
@@ -307,6 +435,16 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
                 Capability::ProcExec(list)
             }
             "all" if arg.is_empty() => Capability::All,
+            "web" => {
+                let inner = arg.strip_prefix('[').and_then(|a| a.strip_suffix(']')).unwrap_or(arg);
+                let list: Vec<String> = inner.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+                let valid =
+                    |h: &String| h == "*" || h.trim_start_matches("*.").chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+                if list.is_empty() || !list.iter().all(valid) {
+                    return Err(VxsError::new(ErrorKind::Syntax, "`web` attend des noms de sites, ex. web api.meteo.fr, *.exemple.org"));
+                }
+                Capability::Web(list)
+            }
             "net.none" if arg.is_empty() => Capability::NetNone,
             "net.all" if arg.is_empty() => Capability::NetAll,
             "env" => {
@@ -328,14 +466,20 @@ pub fn parse_needs(body: &str, cwd: &Path, home: &Path) -> Result<Vec<Capability
             _ => {
                 return Err(VxsError::new(
                     ErrorKind::Syntax,
-                    format!("permission inconnue `{item}` (connues : read, write, run, net, env, time, memory, all)"),
+                    format!("permission inconnue `{item}` (connues : read, write, run, web, net, env, time, memory, all)"),
                 ))
             }
         });
     }
-    let has = |c: &Capability| caps.iter().any(|x| std::mem::discriminant(x) == std::mem::discriminant(c));
+    let has = |c: &Capability| {
+        caps.iter()
+            .any(|x| std::mem::discriminant(x) == std::mem::discriminant(c))
+    };
     if has(&Capability::NetNone) && has(&Capability::NetAll) {
-        return Err(VxsError::new(ErrorKind::Syntax, "net.none et net sont contradictoires"));
+        return Err(VxsError::new(
+            ErrorKind::Syntax,
+            "net.none et net sont contradictoires",
+        ));
     }
     Ok(caps)
 }
@@ -359,11 +503,19 @@ mod tests {
     #[test]
     fn parse_all_kinds() {
         let d = tempfile::tempdir().unwrap();
-        let caps = parse_needs("fs.read ., fs.write ~/out, proc.exec [git, ls], net.none", d.path(), d.path()).unwrap();
+        let caps = parse_needs(
+            "fs.read ., fs.write ~/out, proc.exec [git, ls], net.none",
+            d.path(),
+            d.path(),
+        )
+        .unwrap();
         let root = crate::platform::strip_verbatim(d.path().canonicalize().unwrap());
         assert_eq!(caps[0], Capability::FsRead(root.clone()));
         assert_eq!(caps[1], Capability::FsWrite(root.join("out")));
-        assert_eq!(caps[2], Capability::ProcExec(vec!["git".into(), "ls".into()]));
+        assert_eq!(
+            caps[2],
+            Capability::ProcExec(vec!["git".into(), "ls".into()])
+        );
         assert_eq!(caps[3], Capability::NetNone);
     }
 
@@ -382,8 +534,14 @@ mod tests {
         assert!(Policy::from_caps(parse_needs("env *", d, d).unwrap()).env_allowed("SECRET"));
         assert!(parse_needs("time vite", d, d).is_err());
         assert!(parse_needs("env [A-B]", d, d).is_err());
-        assert_eq!(parse_duration("500ms"), Some(std::time::Duration::from_millis(500)));
-        assert_eq!(parse_duration("2h"), Some(std::time::Duration::from_secs(7200)));
+        assert_eq!(
+            parse_duration("500ms"),
+            Some(std::time::Duration::from_millis(500))
+        );
+        assert_eq!(
+            parse_duration("2h"),
+            Some(std::time::Duration::from_secs(7200))
+        );
     }
 
     #[test]
@@ -401,10 +559,14 @@ mod tests {
         let root = resolve(d.path());
         std::fs::create_dir(root.join("docs")).unwrap();
         std::fs::create_dir(root.join("secret")).unwrap();
-        let p = Policy::from_caps(parse_needs("fs.read docs, proc.exec [git]", &root, &root).unwrap());
+        let p =
+            Policy::from_caps(parse_needs("fs.read docs, proc.exec [git]", &root, &root).unwrap());
         assert!(p.check_read(&root.join("docs/a.txt")).is_ok());
         assert!(p.check_read(&root.join("docs/../secret")).is_err());
-        assert_eq!(p.check_write(&root.join("docs/a")).unwrap_err().kind, ErrorKind::Permission);
+        assert_eq!(
+            p.check_write(&root.join("docs/a")).unwrap_err().kind,
+            ErrorKind::Permission
+        );
         assert!(p.check_exec("git").is_ok());
         assert!(p.check_exec("curl").is_err());
     }
@@ -426,7 +588,11 @@ mod tests {
         assert!(Policy::deny_all().check_exec("ls").is_err());
         assert!(Policy::deny_all().check_read(Path::new("/tmp")).is_err());
         assert!(Policy::unrestricted().check_write(Path::new("/")).is_ok());
-        assert!(Policy::from_caps(vec![Capability::ProcExec(vec!["*".into()])]).check_exec("x").is_ok());
+        assert!(
+            Policy::from_caps(vec![Capability::ProcExec(vec!["*".into()])])
+                .check_exec("x")
+                .is_ok()
+        );
     }
 
     #[test]
@@ -441,6 +607,9 @@ mod tests {
     fn expand_tilde() {
         let e = expand("~/a/../b", Path::new("/cwd"), Path::new("/home/u"));
         assert_eq!(e, PathBuf::from("/home/u/b"));
-        assert_eq!(expand("x", Path::new("/cwd"), Path::new("/h")), PathBuf::from("/cwd/x"));
+        assert_eq!(
+            expand("x", Path::new("/cwd"), Path::new("/h")),
+            PathBuf::from("/cwd/x")
+        );
     }
 }

@@ -50,12 +50,20 @@ impl Value {
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| {
                     let known: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
-                    VxsError::new(ErrorKind::Name, format!("champ `{field}` absent (champs : {})", known.join(", ")))
+                    VxsError::new(
+                        ErrorKind::Name,
+                        format!("champ `{field}` absent (champs : {})", known.join(", ")),
+                    )
                 }),
-            Value::List(items) => Ok(Value::List(items.iter().map(|v| v.get(field)).collect::<Result<_>>()?)),
+            Value::List(items) => Ok(Value::List(
+                items.iter().map(|v| v.get(field)).collect::<Result<_>>()?,
+            )),
             other => Err(VxsError::new(
                 ErrorKind::Type,
-                format!("impossible de lire le champ `{field}` d'une valeur de type {}", other.type_name()),
+                format!(
+                    "impossible de lire le champ `{field}` d'une valeur de type {}",
+                    other.type_name()
+                ),
             )),
         }
     }
@@ -74,7 +82,10 @@ impl Value {
             Value::Date(_) => Ok(self.to_string().replace(' ', "T")),
             other => Err(VxsError::new(
                 ErrorKind::Type,
-                format!("une valeur de type {} ne peut pas être passée à un programme externe ; convertissez-la explicitement", other.type_name()),
+                format!(
+                    "une valeur de type {} ne peut pas être passée à un programme externe ; convertissez-la explicitement",
+                    other.type_name()
+                ),
             )),
         }
     }
@@ -112,7 +123,11 @@ impl Value {
             _ => {
                 return Err(VxsError::new(
                     ErrorKind::Type,
-                    format!("impossible de comparer {} et {}", self.type_name(), other.type_name()),
+                    format!(
+                        "impossible de comparer {} et {}",
+                        self.type_name(),
+                        other.type_name()
+                    ),
                 ))
             }
         };
@@ -122,7 +137,9 @@ impl Value {
     /// Égalité : toujours définie ; les nombres int/float se comparent entre eux.
     pub fn equals(&self, other: &Value) -> bool {
         match (self, other) {
-            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => (*a as f64) == *b,
+            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
+                (*a as f64) == *b
+            }
             _ => self == other,
         }
     }
@@ -130,13 +147,27 @@ impl Value {
     /// Rendu pour l'affichage (tableaux pour les listes de records).
     pub fn render(&self) -> String {
         match self {
-            Value::List(items) if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Record(_))) => {
+            Value::List(items)
+                if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Record(_))) =>
+            {
                 render_table(items)
             }
-            Value::List(items) => items.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+            Value::List(items) => items
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
             Value::Record(fields) => {
-                let w = fields.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
-                fields.iter().map(|(k, v)| format!("{k:<w$} : {v}")).collect::<Vec<_>>().join("\n")
+                let w = fields
+                    .iter()
+                    .map(|(k, _)| k.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                fields
+                    .iter()
+                    .map(|(k, v)| format!("{k:<w$} : {v}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             }
             v => v.to_string(),
         }
@@ -151,7 +182,13 @@ pub fn human_duration(ms: i64) -> String {
     let sign = if ms < 0 { "-" } else { "" };
     let mut rest = ms.unsigned_abs();
     let mut parts = Vec::new();
-    for (unit, size) in [("d", 86_400_000u64), ("h", 3_600_000), ("min", 60_000), ("s", 1000), ("ms", 1)] {
+    for (unit, size) in [
+        ("d", 86_400_000u64),
+        ("h", 3_600_000),
+        ("min", 60_000),
+        ("s", 1000),
+        ("ms", 1),
+    ] {
         if rest >= size {
             parts.push(format!("{}{unit}", rest / size));
             rest %= size;
@@ -164,7 +201,9 @@ pub fn human_duration(ms: i64) -> String {
 pub fn format_date(secs: i64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_opt(secs, 0) {
-        chrono::LocalResult::Single(d) | chrono::LocalResult::Ambiguous(d, _) => d.format("%Y-%m-%d %H:%M").to_string(),
+        chrono::LocalResult::Single(d) | chrono::LocalResult::Ambiguous(d, _) => {
+            d.format("%Y-%m-%d %H:%M").to_string()
+        }
         chrono::LocalResult::None => secs.to_string(),
     }
 }
@@ -194,7 +233,11 @@ pub fn human_size(b: u64) -> String {
         v /= 1000.0;
         u += 1;
     }
-    if u == 0 { format!("{b} B") } else { format!("{v:.1} {}", UNITS[u]) }
+    if u == 0 {
+        format!("{b} B")
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
 }
 
 /// Largeur disponible pour un tableau : celle du terminal, sinon illimitée.
@@ -224,12 +267,23 @@ fn render_table(rows: &[Value]) -> String {
     }
     let cells: Vec<Vec<String>> = rows
         .iter()
-        .map(|r| cols.iter().map(|c| r.get(c).map(|v| v.to_string()).unwrap_or_default()).collect())
+        .map(|r| {
+            cols.iter()
+                .map(|c| r.get(c).map(|v| v.to_string()).unwrap_or_default())
+                .collect()
+        })
         .collect();
     let widths: Vec<usize> = cols
         .iter()
         .enumerate()
-        .map(|(i, c)| cells.iter().map(|row| row[i].chars().count()).chain([c.chars().count()]).max().unwrap_or(0))
+        .map(|(i, c)| {
+            cells
+                .iter()
+                .map(|row| row[i].chars().count())
+                .chain([c.chars().count()])
+                .max()
+                .unwrap_or(0)
+        })
         .collect();
     // Dans un terminal, on garde les colonnes qui tiennent dans la largeur.
     let max = table_width();
@@ -243,15 +297,38 @@ fn render_table(rows: &[Value]) -> String {
         }
     }
     let hidden: Vec<String> = cols.split_off(keep);
-    let cells: Vec<Vec<String>> = cells.into_iter().map(|mut r| { r.truncate(keep); r }).collect();
+    let cells: Vec<Vec<String>> = cells
+        .into_iter()
+        .map(|mut r| {
+            r.truncate(keep);
+            r
+        })
+        .collect();
     let widths = &widths[..keep];
     let line = |vals: &[String]| {
-        vals.iter().zip(widths).map(|(v, w)| format!("{v:<w$}")).collect::<Vec<_>>().join("  ").trim_end().to_string()
+        vals.iter()
+            .zip(widths)
+            .map(|(v, w)| format!("{v:<w$}"))
+            .collect::<Vec<_>>()
+            .join("  ")
+            .trim_end()
+            .to_string()
     };
-    let mut out = vec![line(&cols), widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("  ")];
+    let mut out = vec![
+        line(&cols),
+        widths
+            .iter()
+            .map(|w| "─".repeat(*w))
+            .collect::<Vec<_>>()
+            .join("  "),
+    ];
     out.extend(cells.iter().map(|r| line(r)));
     if !hidden.is_empty() {
-        out.push(format!("({} colonne(s) masquée(s) faute de place : {} — voir avec `select`)", hidden.len(), hidden.join(", ")));
+        out.push(format!(
+            "({} colonne(s) masquée(s) faute de place : {} — voir avec `select`)",
+            hidden.len(),
+            hidden.join(", ")
+        ));
     }
     out.join("\n")
 }
@@ -308,12 +385,20 @@ mod tests {
     use super::*;
 
     fn rec(pairs: &[(&str, Value)]) -> Value {
-        Value::Record(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+        Value::Record(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+        )
     }
 
     #[test]
     fn to_arg_is_single_argument() {
-        assert_eq!(Value::String("a b; rm -rf /".into()).to_arg().unwrap(), "a b; rm -rf /");
+        assert_eq!(
+            Value::String("a b; rm -rf /".into()).to_arg().unwrap(),
+            "a b; rm -rf /"
+        );
         assert_eq!(Value::Size(2048).to_arg().unwrap(), "2048");
         assert!(Value::List(vec![]).to_arg().is_err());
         assert!(rec(&[]).to_arg().is_err());
@@ -321,18 +406,30 @@ mod tests {
 
     #[test]
     fn field_access() {
-        let r = rec(&[("name", Value::String("a".into())), ("size", Value::Size(3))]);
+        let r = rec(&[
+            ("name", Value::String("a".into())),
+            ("size", Value::Size(3)),
+        ]);
         assert_eq!(r.get("size").unwrap(), Value::Size(3));
         assert_eq!(r.get("nope").unwrap_err().kind, ErrorKind::Name);
         let l = Value::List(vec![r.clone(), r]);
-        assert_eq!(l.get("size").unwrap(), Value::List(vec![Value::Size(3), Value::Size(3)]));
+        assert_eq!(
+            l.get("size").unwrap(),
+            Value::List(vec![Value::Size(3), Value::Size(3)])
+        );
         assert_eq!(Value::Int(1).get("x").unwrap_err().kind, ErrorKind::Type);
     }
 
     #[test]
     fn compare_and_equality() {
-        assert_eq!(Value::Size(1).compare(&Value::Size(2)).unwrap(), Ordering::Less);
-        assert_eq!(Value::Int(2).compare(&Value::Float(1.5)).unwrap(), Ordering::Greater);
+        assert_eq!(
+            Value::Size(1).compare(&Value::Size(2)).unwrap(),
+            Ordering::Less
+        );
+        assert_eq!(
+            Value::Int(2).compare(&Value::Float(1.5)).unwrap(),
+            Ordering::Greater
+        );
         assert!(Value::Size(1).compare(&Value::String("a".into())).is_err());
         assert!(Value::Int(1).equals(&Value::Float(1.0)));
         assert!(!Value::Int(1).equals(&Value::String("1".into())));
@@ -342,9 +439,17 @@ mod tests {
     fn display() {
         assert_eq!(human_size(1_500_000), "1.5 MB");
         assert_eq!(human_size(12), "12 B");
-        let l = Value::List(vec![Value::String("a".into()), Value::Int(1), Value::Nothing]);
+        let l = Value::List(vec![
+            Value::String("a".into()),
+            Value::Int(1),
+            Value::Nothing,
+        ]);
         assert_eq!(l.to_string(), "[\"a\", 1, null]");
-        let t = Value::List(vec![rec(&[("n", Value::String("x".into())), ("s", Value::Size(5))])]).render();
+        let t = Value::List(vec![rec(&[
+            ("n", Value::String("x".into())),
+            ("s", Value::Size(5)),
+        ])])
+        .render();
         assert_eq!(t, "n  s\n─  ───\nx  5 B");
     }
 
@@ -370,7 +475,9 @@ impl Value {
             Value::Path(p) => J::String(p.to_string_lossy().into_owned()),
             Value::Duration(_) | Value::Date(_) => J::String(self.to_string()),
             Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
-            Value::Record(r) => J::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),
+            Value::Record(r) => {
+                J::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
+            }
         }
     }
 
@@ -383,10 +490,17 @@ impl Value {
         match j {
             J::Null => Value::Nothing,
             J::Bool(b) => Value::Bool(b),
-            J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
+            J::Number(n) => n
+                .as_i64()
+                .map(Value::Int)
+                .unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
             J::String(s) => Value::String(s),
             J::Array(a) => Value::List(a.into_iter().map(Value::from_json).collect()),
-            J::Object(o) => Value::Record(o.into_iter().map(|(k, v)| (k, Value::from_json(v))).collect()),
+            J::Object(o) => Value::Record(
+                o.into_iter()
+                    .map(|(k, v)| (k, Value::from_json(v)))
+                    .collect(),
+            ),
         }
     }
 
@@ -404,7 +518,10 @@ mod json_tests {
     #[test]
     fn roundtrip() {
         let v = Value::Record(vec![
-            ("a".into(), Value::List(vec![Value::Int(1), Value::Float(1.5), Value::Nothing])),
+            (
+                "a".into(),
+                Value::List(vec![Value::Int(1), Value::Float(1.5), Value::Nothing]),
+            ),
             ("b".into(), Value::String("x".into())),
             ("c".into(), Value::Bool(true)),
         ]);

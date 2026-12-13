@@ -13,17 +13,47 @@ pub struct Program {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    Let { name: String, mutable: bool, value: Pipeline, span: Span },
-    Assign { name: String, value: Pipeline, span: Span },
-    If { cond: Expr, then: Block, otherwise: Option<Block>, span: Span },
-    For { var: String, iter: Expr, body: Block, span: Span },
+    Let {
+        name: String,
+        mutable: bool,
+        value: Pipeline,
+        span: Span,
+    },
+    Assign {
+        name: String,
+        value: Pipeline,
+        span: Span,
+    },
+    If {
+        cond: Expr,
+        then: Block,
+        otherwise: Option<Block>,
+        span: Span,
+    },
+    For {
+        var: String,
+        iter: Expr,
+        body: Block,
+        span: Span,
+    },
     /// `try { … } catch err { … }` (le `catch` est facultatif).
-    Try { body: Block, catch_var: Option<String>, handler: Option<Block>, span: Span },
+    Try {
+        body: Block,
+        catch_var: Option<String>,
+        handler: Option<Block>,
+        span: Span,
+    },
     /// `def nom(a, b: int) { … }`
     Def(std::rc::Rc<FnDef>),
-    Return { value: Option<Pipeline>, span: Span },
+    Return {
+        value: Option<Pipeline>,
+        span: Span,
+    },
     /// `use ./outils.vxs` : charge les fonctions d'un autre fichier.
-    Use { path: String, span: Span },
+    Use {
+        path: String,
+        span: Span,
+    },
     Pipeline(Pipeline),
 }
 
@@ -78,7 +108,11 @@ pub enum Element {
     Expr(Expr),
     /// `each { … }` ou `each nom { … }` : exécute le bloc pour chaque
     /// élément (`$it` par défaut) et renvoie la liste des résultats.
-    Each { var: Option<String>, body: Block, span: Span },
+    Each {
+        var: Option<String>,
+        body: Block,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -175,8 +209,13 @@ mod tests {
     fn construct_nested_expression() {
         let one = Expr::new(ExprKind::Literal(Literal::Int(1)), Span::new(0, 1));
         let two = Expr::new(ExprKind::Literal(Literal::Int(2)), Span::new(4, 5));
-        let sum = Expr::new(ExprKind::Binary(BinOp::Add, Box::new(one.clone()), Box::new(two)), Span::new(0, 5));
-        let ExprKind::Binary(op, l, _) = &sum.kind else { panic!() };
+        let sum = Expr::new(
+            ExprKind::Binary(BinOp::Add, Box::new(one.clone()), Box::new(two)),
+            Span::new(0, 5),
+        );
+        let ExprKind::Binary(op, l, _) = &sum.kind else {
+            panic!()
+        };
         assert_eq!(*op, BinOp::Add);
         assert_eq!(**l, one);
     }

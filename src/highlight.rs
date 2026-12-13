@@ -5,10 +5,10 @@
 //! colorées selon qu'elles existent : builtin (cyan), programme trouvé dans
 //! le PATH (vert) ou introuvable (rouge), comme le fait fish.
 
+use crate::ast::Literal;
 use crate::builtins;
 use crate::error::Span;
 use crate::lexer::{lex_tolerant, StrPart, TokenKind};
-use crate::ast::Literal;
 use crate::parser::classify_word;
 use std::path::Path;
 
@@ -47,10 +47,17 @@ impl Style {
     }
 }
 
-const KEYWORDS: &[&str] = &["let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where", "exit", "try", "catch", "def", "return", "each", "needs", "use"];
+const KEYWORDS: &[&str] = &[
+    "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "where",
+    "exit", "try", "catch", "def", "return", "each", "needs", "use",
+];
 /// Verbes du bloc `needs { … }`.
-const NEEDS_VERBS: &[&str] = &["read", "write", "run", "net", "env", "time", "memory", "all"];
-const OPERATORS: &[&str] = &["=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "|"];
+const NEEDS_VERBS: &[&str] = &[
+    "read", "write", "run", "net", "env", "time", "memory", "all", "web",
+];
+const OPERATORS: &[&str] = &[
+    "=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "|",
+];
 
 /// Existence d'une commande, pour choisir la couleur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,12 +76,17 @@ pub fn default_resolver(name: &str) -> CommandKind {
         Path::new(name).is_file()
     } else {
         std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).any(|d| crate::platform::find_executable(&d.join(name))))
+            .map(|p| {
+                std::env::split_paths(&p).any(|d| crate::platform::find_executable(&d.join(name)))
+            })
             .unwrap_or(false)
     };
-    if found { CommandKind::External } else { CommandKind::Unknown }
+    if found {
+        CommandKind::External
+    } else {
+        CommandKind::Unknown
+    }
 }
-
 
 /// Attribue un style à chaque morceau coloré de la ligne.
 pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span, Style)> {
@@ -96,11 +108,19 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                 } else if w == "else" {
                     at_command = false;
                     Some(Style::Keyword)
-                } else if KEYWORDS.contains(&w.as_str()) || (was_command_pos && NEEDS_VERBS.contains(&w.as_str())) {
+                } else if KEYWORDS.contains(&w.as_str())
+                    || (was_command_pos && NEEDS_VERBS.contains(&w.as_str()))
+                {
                     Some(Style::Keyword)
-                } else if w.len() > 1 && w.starts_with('.') && w[1..].chars().all(|c| c.is_alphanumeric() || c == '_') {
+                } else if w.len() > 1
+                    && w.starts_with('.')
+                    && w[1..].chars().all(|c| c.is_alphanumeric() || c == '_')
+                {
                     Some(Style::Var)
-                } else if was_command_pos && w.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^')
+                } else if was_command_pos
+                    && w.chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^')
                     && matches!(classify_word(w), Literal::String(_))
                 {
                     let name = w.trim_start_matches('^');
@@ -111,11 +131,19 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                     })
                 } else if OPERATORS.contains(&w.as_str()) {
                     Some(Style::Operator)
-                } else if w.starts_with("--") || (w.starts_with('-') && w.len() > 1 && !w[1..].starts_with(|c: char| c.is_ascii_digit())) {
+                } else if w.starts_with("--")
+                    || (w.starts_with('-')
+                        && w.len() > 1
+                        && !w[1..].starts_with(|c: char| c.is_ascii_digit()))
+                {
                     Some(Style::Flag)
                 } else {
                     match classify_word(w) {
-                        Literal::Int(_) | Literal::Float(_) | Literal::Size(_) | Literal::Duration(_) | Literal::Bool(_) => Some(Style::Number),
+                        Literal::Int(_)
+                        | Literal::Float(_)
+                        | Literal::Size(_)
+                        | Literal::Duration(_)
+                        | Literal::Bool(_) => Some(Style::Number),
                         Literal::Path(_) => Some(Style::Path),
                         _ => None,
                     }
@@ -147,7 +175,11 @@ pub fn classify(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> Vec<(Span,
                 at_command = true;
                 Some(Style::Operator)
             }
-            TokenKind::Newline | TokenKind::Semi | TokenKind::LBrace | TokenKind::RBrace | TokenKind::LParen => {
+            TokenKind::Newline
+            | TokenKind::Semi
+            | TokenKind::LBrace
+            | TokenKind::RBrace
+            | TokenKind::LParen => {
                 at_command = true;
                 after_let = false;
                 None
@@ -175,7 +207,11 @@ pub fn highlight(line: &str, resolve: &dyn Fn(&str) -> CommandKind) -> String {
             continue;
         }
         out.push_str(&line[pos..span.start]);
-        out.push_str(&format!("\x1b[{}m{}\x1b[0m", style.ansi(), &line[span.start..span.end]));
+        out.push_str(&format!(
+            "\x1b[{}m{}\x1b[0m",
+            style.ansi(),
+            &line[span.start..span.end]
+        ));
         pos = span.end;
     }
     out.push_str(&line[pos..]);
@@ -208,7 +244,10 @@ mod tests {
         }
     }
     fn styles(line: &str) -> Vec<(String, Style)> {
-        classify(line, &fake).into_iter().map(|(s, st)| (line[s.start..s.end].to_string(), st)).collect()
+        classify(line, &fake)
+            .into_iter()
+            .map(|(s, st)| (line[s.start..s.end].to_string(), st))
+            .collect()
     }
 
     #[test]
@@ -244,7 +283,9 @@ mod tests {
 
     #[test]
     fn let_value_is_not_a_command() {
-        assert!(!styles("let x = 42").iter().any(|(_, s)| *s == Style::UnknownCommand));
+        assert!(!styles("let x = 42")
+            .iter()
+            .any(|(_, s)| *s == Style::UnknownCommand));
         assert!(styles("if $a > 1 { print ok }").contains(&("print".into(), Style::Builtin)));
     }
 

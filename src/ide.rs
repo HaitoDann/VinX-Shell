@@ -42,11 +42,18 @@ fn char_len(s: &str) -> usize {
 
 impl Buffer {
     pub fn new(text: &str) -> Self {
-        let mut lines: Vec<String> = text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+        let mut lines: Vec<String> = text
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
         if lines.is_empty() {
             lines.push(String::new());
         }
-        Buffer { lines, row: 0, col: 0 }
+        Buffer {
+            lines,
+            row: 0,
+            col: 0,
+        }
     }
 
     pub fn text(&self) -> String {
@@ -64,7 +71,12 @@ impl Buffer {
 
     pub fn insert_char(&mut self, c: char) {
         // `}` tapé sur une ligne vide : désindente
-        if c == '}' && self.line()[..byte_idx(self.line(), self.col)].trim().is_empty() && self.line().starts_with(TAB) {
+        if c == '}'
+            && self.line()[..byte_idx(self.line(), self.col)]
+                .trim()
+                .is_empty()
+            && self.line().starts_with(TAB)
+        {
             let row = self.row;
             self.lines[row].replace_range(..TAB.len(), "");
             self.col = self.col.saturating_sub(TAB.len());
@@ -98,7 +110,8 @@ impl Buffer {
             indent.push_str(TAB);
         }
         let new_col = char_len(&indent);
-        self.lines.insert(row + 1, indent + rest.trim_start_matches(' '));
+        self.lines
+            .insert(row + 1, indent + rest.trim_start_matches(' '));
         self.row += 1;
         self.col = new_col;
     }
@@ -108,7 +121,11 @@ impl Buffer {
             let row = self.row;
             let before = &self.lines[row][..byte_idx(&self.lines[row], self.col)];
             // dans l'indentation : recule d'un cran entier
-            let n = if !before.is_empty() && before.chars().all(|c| c == ' ') { (self.col - 1) % TAB.len() + 1 } else { 1 };
+            let n = if !before.is_empty() && before.chars().all(|c| c == ' ') {
+                (self.col - 1) % TAB.len() + 1
+            } else {
+                1
+            };
             let start = byte_idx(&self.lines[row], self.col - n);
             let end = byte_idx(&self.lines[row], self.col);
             self.lines[row].replace_range(start..end, "");
@@ -181,10 +198,16 @@ impl Buffer {
             return;
         };
         let t = self.lines[i].trim_start();
-        let end = if t.starts_with("needs:") || t == "needs all" || (t.starts_with("needs") && t.contains('}')) {
+        let end = if t.starts_with("needs:")
+            || t == "needs all"
+            || (t.starts_with("needs") && t.contains('}'))
+        {
             Some(i)
         } else if t.starts_with("needs") && t.contains('{') {
-            self.lines[i..].iter().position(|l| l.contains('}')).map(|k| i + k)
+            self.lines[i..]
+                .iter()
+                .position(|l| l.contains('}'))
+                .map(|k| i + k)
         } else {
             None
         };
@@ -193,7 +216,8 @@ impl Buffer {
                 self.lines.splice(i..=e, new);
             }
             None => {
-                self.lines.splice(i..i, new.into_iter().chain([String::new()]));
+                self.lines
+                    .splice(i..i, new.into_iter().chain([String::new()]));
             }
         }
         self.row = self.row.min(self.lines.len() - 1);
@@ -257,7 +281,11 @@ fn color(s: Hl) -> Style {
 fn render_line(text: &str, left: usize, width: usize) -> Line<'static> {
     let mut styles = vec![Style::default(); text.len()];
     for (span, st) in classify(text, &default_resolver) {
-        for s in styles.iter_mut().take(span.end.min(text.len())).skip(span.start) {
+        for s in styles
+            .iter_mut()
+            .take(span.end.min(text.len()))
+            .skip(span.start)
+        {
             *s = color(st);
         }
     }
@@ -296,7 +324,8 @@ impl App {
             report: Report::default(),
             output: Vec::new(),
             panel: Panel::Problems,
-            status: "F1 aide · F5 exécuter · F6 simuler · Ctrl-S enregistrer · Ctrl-Q quitter".into(),
+            status: "F1 aide · F5 exécuter · F6 simuler · Ctrl-S enregistrer · Ctrl-Q quitter"
+                .into(),
             prompt: None,
             help: false,
             quit_armed: false,
@@ -309,7 +338,12 @@ impl App {
 
     fn recheck(&mut self) {
         let cwd = self.workdir();
-        self.report = check::check(&self.buf.text(), &cwd, &crate::platform::home_dir(), &default_resolver);
+        self.report = check::check(
+            &self.buf.text(),
+            &cwd,
+            &crate::platform::home_dir(),
+            &default_resolver,
+        );
     }
 
     fn workdir(&self) -> PathBuf {
@@ -372,11 +406,27 @@ impl App {
         if dry {
             cmd.arg("--dry-run");
         }
-        cmd.arg(&path).current_dir(self.workdir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.arg(&path)
+            .current_dir(self.workdir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         match cmd.spawn() {
             Ok(mut child) => {
                 let (tx, rx) = channel();
-                for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                for pipe in [
+                    child
+                        .stdout
+                        .take()
+                        .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+                    child
+                        .stderr
+                        .take()
+                        .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     let tx = tx.clone();
                     std::thread::spawn(move || {
                         use std::io::BufRead;
@@ -387,7 +437,15 @@ impl App {
                         }
                     });
                 }
-                self.output = vec![format!("── {} {} ──", if dry { "simulation de" } else { "exécution de" }, path.display())];
+                self.output = vec![format!(
+                    "── {} {} ──",
+                    if dry {
+                        "simulation de"
+                    } else {
+                        "exécution de"
+                    },
+                    path.display()
+                )];
                 self.panel = Panel::Output;
                 self.running = Some(Running { child, rx });
                 self.status = "en cours… (Échap pour arrêter)".into();
@@ -485,14 +543,24 @@ impl App {
             }
             (KeyCode::Char('c'), true) | (KeyCode::Esc, _) => self.stop(),
             (KeyCode::F(1), _) => self.help = true,
-            (KeyCode::F(2), _) => self.panel = if self.panel == Panel::Problems { Panel::Output } else { Panel::Problems },
+            (KeyCode::F(2), _) => {
+                self.panel = if self.panel == Panel::Problems {
+                    Panel::Output
+                } else {
+                    Panel::Problems
+                }
+            }
             (KeyCode::F(5), _) => self.run(false),
             (KeyCode::F(6), _) => self.run(true),
             (KeyCode::F(7), _) => {
                 self.recheck();
                 self.panel = Panel::Problems;
                 let n = self.report.diagnostics.len();
-                self.status = if n == 0 { "aucun problème".into() } else { format!("{n} problème(s)") };
+                self.status = if n == 0 {
+                    "aucun problème".into()
+                } else {
+                    format!("{n} problème(s)")
+                };
             }
             (KeyCode::F(8), _) => match self.report.suggested_needs.clone() {
                 Some(n) => {
@@ -542,13 +610,29 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame) {
-        let [title, main, panel, status] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(5), Constraint::Length(9), Constraint::Length(1)]).areas(f.area());
+        let [title, main, panel, status] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(5),
+            Constraint::Length(9),
+            Constraint::Length(1),
+        ])
+        .areas(f.area());
 
         // titre
-        let name = self.path.as_ref().map_or("(nouveau script)".to_string(), |p| p.display().to_string());
+        let name = self
+            .path
+            .as_ref()
+            .map_or("(nouveau script)".to_string(), |p| p.display().to_string());
         let t = format!(" VXS IDE — {name}{}", if self.dirty { " ●" } else { "" });
-        f.render_widget(Paragraph::new(t).style(Style::default().bg(Color::Green).fg(Color::Black).add_modifier(Modifier::BOLD)), title);
+        f.render_widget(
+            Paragraph::new(t).style(
+                Style::default()
+                    .bg(Color::Green)
+                    .fg(Color::Black)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            title,
+        );
 
         // éditeur
         let marks = self.line_marks();
@@ -575,7 +659,11 @@ impl App {
                 Some((Severity::Info, _)) => ("i", Style::default().fg(Color::Blue)),
                 None => (" ", Style::default()),
             };
-            let num_style = if i == self.buf.row { Style::default().fg(Color::White) } else { Style::default().fg(Color::DarkGray) };
+            let num_style = if i == self.buf.row {
+                Style::default().fg(Color::White)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
             let mut spans = vec![
                 Span::styled(format!("{:>w$} ", i + 1, w = gutter - 3), num_style),
                 Span::styled(sym, st),
@@ -586,7 +674,10 @@ impl App {
         }
         f.render_widget(Paragraph::new(lines), main);
         if self.prompt.is_none() && !self.help {
-            f.set_cursor_position(((main.x as usize + gutter + self.buf.col - self.left) as u16, (main.y as usize + self.buf.row - self.top) as u16));
+            f.set_cursor_position((
+                (main.x as usize + gutter + self.buf.col - self.left) as u16,
+                (main.y as usize + self.buf.row - self.top) as u16,
+            ));
         }
 
         // panneau du bas
@@ -604,41 +695,70 @@ impl App {
                             Severity::Info => Style::default().fg(Color::Blue),
                         };
                         Line::from(vec![
-                            Span::styled(format!("{:>4}:{:<3} {:<9} ", r + 1, c + 1, d.severity.label()), st),
+                            Span::styled(
+                                format!("{:>4}:{:<3} {:<9} ", r + 1, c + 1, d.severity.label()),
+                                st,
+                            ),
                             Span::raw(d.message.clone()),
                         ])
                     })
                     .collect();
                 if let Some(n) = &self.report.suggested_needs {
                     v.push(Line::from(vec![
-                        Span::styled("  F8 ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                        Span::raw(format!("insérer : {}", n.split_whitespace().collect::<Vec<_>>().join(" "))),
+                        Span::styled(
+                            "  F8 ",
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(format!(
+                            "insérer : {}",
+                            n.split_whitespace().collect::<Vec<_>>().join(" ")
+                        )),
                     ]));
                 }
                 if v.is_empty() {
-                    v.push(Line::styled("  aucun problème détecté", Style::default().fg(Color::Green)));
+                    v.push(Line::styled(
+                        "  aucun problème détecté",
+                        Style::default().fg(Color::Green),
+                    ));
                 }
-                (format!(" Problèmes ({}) — F2 : sortie ", self.report.diagnostics.len()), v)
+                (
+                    format!(
+                        " Problèmes ({}) — F2 : sortie ",
+                        self.report.diagnostics.len()
+                    ),
+                    v,
+                )
             }
             Panel::Output => {
                 let inner = panel.height.saturating_sub(2) as usize;
                 let start = self.output.len().saturating_sub(inner);
-                let v = self.output[start..].iter().map(|l| Line::raw(l.clone())).collect();
+                let v = self.output[start..]
+                    .iter()
+                    .map(|l| Line::raw(l.clone()))
+                    .collect();
                 (" Sortie — F2 : problèmes ".to_string(), v)
             }
         };
-        f.render_widget(Paragraph::new(plines).block(Block::bordered().title(ptitle)), panel);
+        f.render_widget(
+            Paragraph::new(plines).block(Block::bordered().title(ptitle)),
+            panel,
+        );
 
         // barre d'état : message du problème sur la ligne courante, sinon l'état
         let cur = marks.get(self.buf.row).cloned().flatten().map(|(_, m)| m);
         let left = match &self.prompt {
-            Some(Prompt::SaveAs(n)) => format!(" Enregistrer sous : {n}▏ (Entrée valider, Échap annuler)"),
+            Some(Prompt::SaveAs(n)) => {
+                format!(" Enregistrer sous : {n}▏ (Entrée valider, Échap annuler)")
+            }
             None => cur.map_or_else(|| format!(" {}", self.status), |m| format!(" ⚠ {m}")),
         };
         let pos = format!("L{} C{} ", self.buf.row + 1, self.buf.col + 1);
         let pad = (status.width as usize).saturating_sub(char_len(&left) + pos.len());
         f.render_widget(
-            Paragraph::new(format!("{left}{}{pos}", " ".repeat(pad))).style(Style::default().bg(Color::DarkGray).fg(Color::White)),
+            Paragraph::new(format!("{left}{}{pos}", " ".repeat(pad)))
+                .style(Style::default().bg(Color::DarkGray).fg(Color::White)),
             status,
         );
 
@@ -663,7 +783,9 @@ Aide du langage : lancez `vxs`, puis `help`, `help needs`, `help ls`…
 
                  (une touche pour fermer)";
             f.render_widget(
-                Paragraph::new(text).wrap(Wrap { trim: false }).block(Block::bordered().title(" Aide — VXS IDE ")),
+                Paragraph::new(text)
+                    .wrap(Wrap { trim: false })
+                    .block(Block::bordered().title(" Aide — VXS IDE ")),
                 area,
             );
         }
@@ -759,16 +881,34 @@ mod tests {
     fn set_needs_inserts_or_replaces() {
         let mut b = Buffer::new("# titre\nls .");
         b.set_needs("needs {\n    read .\n}");
-        assert_eq!(b.lines, ["# titre", "needs {", "    read .", "}", "", "ls ."]);
+        assert_eq!(
+            b.lines,
+            ["# titre", "needs {", "    read .", "}", "", "ls ."]
+        );
         b.set_needs("needs {\n    read .\n    run git\n}");
-        assert_eq!(b.lines, ["# titre", "needs {", "    read .", "    run git", "}", "", "ls ."]);
+        assert_eq!(
+            b.lines,
+            [
+                "# titre",
+                "needs {",
+                "    read .",
+                "    run git",
+                "}",
+                "",
+                "ls ."
+            ]
+        );
         let mut b = Buffer::new("needs: fs.read .\nls .");
         b.set_needs("needs {\n    read .\n}");
         assert_eq!(b.lines, ["needs {", "    read .", "}", "ls ."]);
     }
 
     fn key(app: &mut App, code: KeyCode, ctrl: bool) {
-        let m = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::NONE };
+        let m = if ctrl {
+            KeyModifiers::CONTROL
+        } else {
+            KeyModifiers::NONE
+        };
         app.key(KeyEvent::new(code, m));
     }
 
@@ -780,7 +920,10 @@ mod tests {
         for c in "print $x".chars() {
             key(&mut app, KeyCode::Char(c), false);
         }
-        assert!(app.report.has_errors(), "variable inconnue détectée en direct");
+        assert!(
+            app.report.has_errors(),
+            "variable inconnue détectée en direct"
+        );
         key(&mut app, KeyCode::Char('z'), true);
         assert_eq!(app.buf.lines[0], "print $");
         key(&mut app, KeyCode::Char('y'), true);
@@ -823,14 +966,26 @@ mod tests {
         }
         let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
-        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
         assert!(screen.contains("VXS IDE"));
         assert!(screen.contains("print \"Bonjour\""));
         assert!(screen.contains("Problèmes"));
         assert!(screen.contains("`$inconnue` inconnue"));
         app.help = true;
         term.draw(|f| app.draw(f)).unwrap();
-        let screen: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        let screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
         assert!(screen.contains("Raccourcis"));
     }
 }

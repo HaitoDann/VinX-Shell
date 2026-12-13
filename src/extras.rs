@@ -1,0 +1,813 @@
+//! Modules intégrés « pour faire plus » : web (`http`), base de données
+//! (`sqlite`), archives (`archive`) et questions dans le terminal
+//! (`input`, `confirm`, `choose`).
+//!
+//! Chacun passe par les permissions de `needs` :
+//! - `http` : `web hôte` (ou `net`) ; les requêtes qui modifient (POST, PUT,
+//!   PATCH, DELETE) sont journalisées et simulées en `--dry-run` ;
+//! - `sqlite` : `read` sur le fichier pour lire, `write` pour modifier ; les
+//!   valeurs passent en paramètres liés, jamais collées dans le SQL ;
+//! - `archive` : `read` sur les sources, `write` sur la destination ; une
+//!   archive ne peut rien écrire hors du dossier d'extraction.
+
+use crate::builtins::{max_args, split, to_path, BArg, BuiltinFn};
+use crate::error::{ErrorKind, Result, Span, VxsError};
+use crate::interpreter::Interpreter;
+use crate::value::Value;
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+
+pub const NAMES: &[&str] = &["http", "sqlite", "archive", "input", "confirm", "choose"];
+
+pub fn lookup(name: &str) -> Option<BuiltinFn> {
+    Some(match name {
+        "http" => http,
+        "sqlite" => sqlite,
+        "archive" => archive,
+        "input" => input,
+        "confirm" => confirm,
+        "choose" => choose,
+        _ => return None,
+    })
+}
+
+fn usage(u: &str) -> VxsError {
+    VxsError::new(ErrorKind::Syntax, format!("usage : {u}"))
+}
+
+fn text(v: &(Value, Span), what: &str) -> Result<String> {
+    match &v.0 {
+        Value::String(s) => Ok(s.clone()),
+        other => Err(VxsError::at(
+            ErrorKind::Type,
+            format!("{what} : texte attendu, reçu {}", other.type_name()),
+            v.1,
+        )),
+    }
+}
+
+fn shown(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+// =====================================================================
+// http
+// =====================================================================
+
+const HTTP_USAGE: &str =
+    "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]";
+
+/// `http get URL`, `http post URL corps`… Une réponse JSON est décodée.
+/// Un code d'erreur (4xx, 5xx) lève une erreur, sauf avec `--full` qui
+/// renvoie `{status, headers, body}`.
+fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut timeout = std::time::Duration::from_secs(30);
+    let mut full = false;
+    let mut vals = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        match a {
+            BArg::Val(v, s) => vals.push((v, s)),
+            BArg::Flag(f, s) => match f.as_str() {
+                "full" => full = true,
+                "headers" => match args.next() {
+                    Some(BArg::Val(Value::Record(r), _)) => {
+                        headers = r.into_iter().map(|(k, v)| (k, v.to_string())).collect()
+                    }
+                    _ => {
+                        return Err(VxsError::at(
+                            ErrorKind::Syntax,
+                            "--headers attend un record, ex. --headers {Authorization: $jeton}",
+                            s,
+                        ))
+                    }
+                },
+                "timeout" => match args.next() {
+                    Some(BArg::Val(Value::Duration(ms), _)) if ms > 0 => {
+                        timeout = std::time::Duration::from_millis(ms as u64)
+                    }
+                    _ => {
+                        return Err(VxsError::at(
+                            ErrorKind::Syntax,
+                            "--timeout attend une durée, ex. --timeout 10s",
+                            s,
+                        ))
+                    }
+                },
+                _ => {
+                    return Err(VxsError::at(
+                        ErrorKind::Syntax,
+                        format!("`http` ne connaît pas l'option --{f}"),
+                        s,
+                    ))
+                }
+            },
+        }
+    }
+    let (method, url, body) = match vals.as_slice() {
+        [m, u] => (text(m, "méthode")?, u.clone(), None),
+        [m, u, b] => (text(m, "méthode")?, u.clone(), Some(b.0.clone())),
+        _ => return Err(usage(HTTP_USAGE)),
+    };
+    let method = method.to_ascii_uppercase();
+    if !["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].contains(&method.as_str()) {
+        return Err(usage(HTTP_USAGE));
+    }
+    if body.is_some() && matches!(method.as_str(), "GET" | "HEAD") {
+        return Err(VxsError::new(
+            ErrorKind::Syntax,
+            format!("`http {}` n'envoie pas de corps", method.to_lowercase()),
+        ));
+    }
+    let url_text = text(&url, "URL")?;
+    let parsed = url::Url::parse(&url_text)
+        .map_err(|e| VxsError::at(ErrorKind::Syntax, format!("URL invalide : {e}"), url.1))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(VxsError::at(
+            ErrorKind::Syntax,
+            "seules les URL http:// et https:// sont acceptées",
+            url.1,
+        ));
+    }
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    let r = it.policy.check_web(&host);
+    it.denied(r)?;
+
+    let send = move |_: &mut Interpreter| -> Result<Value> {
+        let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]");
+        let agent = ureq::AgentBuilder::new()
+            .timeout(timeout)
+            .try_proxy_from_env(!local)
+            .build();
+        let mut req = agent.request(&method, &url_text);
+        for (k, v) in &headers {
+            req = req.set(k, v);
+        }
+        let resp = match body {
+            None => req.call(),
+            Some(Value::String(s)) => req.send_string(&s),
+            Some(Value::Nothing) => req.call(),
+            Some(v @ (Value::Record(_) | Value::List(_))) => req
+                .set("Content-Type", "application/json")
+                .send_string(&serde_json::to_string(&v.to_json()).unwrap_or_default()),
+            Some(v) => req.send_string(&v.to_string()),
+        };
+        let resp = match resp {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => {
+                return Err(VxsError::new(
+                    ErrorKind::Command,
+                    format!("http {method} {url_text} : {e}"),
+                ))
+            }
+        };
+        let status = resp.status();
+        let names = resp.headers_names();
+        let hdrs: Vec<(String, Value)> = names
+            .iter()
+            .filter_map(|n| {
+                resp.header(n)
+                    .map(|v| (n.to_ascii_lowercase(), Value::String(v.to_string())))
+            })
+            .collect();
+        let is_json = resp.content_type().contains("json");
+        let mut raw = String::new();
+        resp.into_reader()
+            .take(50 * 1024 * 1024)
+            .read_to_string(&mut raw)
+            .map_err(|e| VxsError::new(ErrorKind::Io, format!("lecture de la réponse : {e}")))?;
+        let body = if is_json {
+            Value::from_json_str(&raw).unwrap_or(Value::String(raw))
+        } else {
+            Value::String(raw)
+        };
+        if full {
+            return Ok(Value::Record(vec![
+                ("status".into(), Value::Int(status as i64)),
+                ("headers".into(), Value::Record(hdrs)),
+                ("body".into(), body),
+            ]));
+        }
+        if status >= 400 {
+            let extrait: String = body.to_string().chars().take(200).collect();
+            return Err(VxsError::new(
+                ErrorKind::Command,
+                format!("http {method} {url_text} : code {status}\n{extrait}"),
+            ));
+        }
+        Ok(body)
+    };
+    // lire ne modifie rien : seules les requêtes qui écrivent sont journalisées
+    // et simulées en dry-run
+    let m = vals[0].0.to_string().to_ascii_uppercase();
+    if matches!(m.as_str(), "GET" | "HEAD") {
+        send(it)
+    } else {
+        let shown_url = vals[1].0.to_string();
+        it.act(&format!("http {}", m.to_lowercase()), &[shown_url], send)
+    }
+}
+
+// =====================================================================
+// sqlite
+// =====================================================================
+
+fn to_sql(v: &Value, span: Span) -> Result<rusqlite::types::Value> {
+    use rusqlite::types::Value as S;
+    Ok(match v {
+        Value::Nothing => S::Null,
+        Value::Bool(b) => S::Integer(*b as i64),
+        Value::Int(i) => S::Integer(*i),
+        Value::Float(f) => S::Real(*f),
+        Value::Size(s) => S::Integer(*s as i64),
+        Value::Duration(ms) => S::Integer(*ms),
+        Value::Date(d) => S::Integer(*d),
+        Value::String(s) => S::Text(s.clone()),
+        Value::Path(p) => S::Text(shown(p)),
+        other => {
+            return Err(VxsError::at(
+                ErrorKind::Type,
+                format!(
+                    "une valeur {} ne peut pas être un paramètre SQL",
+                    other.type_name()
+                ),
+                span,
+            ))
+        }
+    })
+}
+
+fn from_sql(v: rusqlite::types::ValueRef) -> Value {
+    use rusqlite::types::ValueRef as R;
+    match v {
+        R::Null => Value::Nothing,
+        R::Integer(i) => Value::Int(i),
+        R::Real(f) => Value::Float(f),
+        R::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+        R::Blob(b) => Value::String(format!("<{} octets>", b.len())),
+    }
+}
+
+fn sql_err(e: rusqlite::Error) -> VxsError {
+    VxsError::new(ErrorKind::Command, format!("sqlite : {e}"))
+}
+
+fn run_query(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: &[rusqlite::types::Value],
+) -> Result<Value> {
+    let mut stmt = conn.prepare(sql).map_err(sql_err)?;
+    let cols: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
+    if cols.is_empty() {
+        let n = stmt
+            .execute(rusqlite::params_from_iter(params))
+            .map_err(sql_err)?;
+        return Ok(Value::Record(vec![(
+            "changes".into(),
+            Value::Int(n as i64),
+        )]));
+    }
+    let mut rows = stmt
+        .query(rusqlite::params_from_iter(params))
+        .map_err(sql_err)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(sql_err)? {
+        let mut rec = Vec::with_capacity(cols.len());
+        for (i, c) in cols.iter().enumerate() {
+            rec.push((c.clone(), from_sql(row.get_ref(i).map_err(sql_err)?)));
+        }
+        out.push(Value::Record(rec));
+    }
+    Ok(Value::List(out))
+}
+
+/// `sqlite base.db "SELECT … WHERE nom = ?" $nom` : les `?` reçoivent les
+/// valeurs qui suivent, sans jamais être collées dans le texte SQL.
+fn sqlite(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("sqlite", args, &[])?;
+    let [db, sql, params @ ..] = vals.as_slice() else {
+        return Err(usage(
+            "sqlite fichier.db \"requête SQL avec des ?\" valeurs…",
+        ));
+    };
+    let path = to_path(it, &db.0, db.1)?;
+    let sql_text = text(sql, "requête")?;
+    let params: Vec<rusqlite::types::Value> = params
+        .iter()
+        .map(|(v, s)| to_sql(v, *s))
+        .collect::<Result<_>>()?;
+    it.check_read(&path)?;
+
+    // une requête qui ne fait que lire s'exécute sur une connexion en lecture seule
+    if path.exists() {
+        let conn = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(sql_err)?;
+        let readonly = conn
+            .prepare(&sql_text)
+            .map_err(|e| sql_err(e).with_span(sql.1))?
+            .readonly();
+        if readonly {
+            return run_query(&conn, &sql_text, &params);
+        }
+    }
+    it.check_write(&path)?;
+    let first_line: String = sql_text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect();
+    it.act("sqlite", &[shown(&path), first_line], move |_| {
+        let conn = rusqlite::Connection::open(&path).map_err(sql_err)?;
+        run_query(&conn, &sql_text, &params)
+    })
+}
+
+// =====================================================================
+// archive
+// =====================================================================
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Zip,
+    Tar,
+    TarGz,
+}
+
+fn kind_of(p: &Path) -> Result<Kind> {
+    let n = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if n.ends_with(".zip") {
+        Ok(Kind::Zip)
+    } else if n.ends_with(".tar.gz") || n.ends_with(".tgz") {
+        Ok(Kind::TarGz)
+    } else if n.ends_with(".tar") {
+        Ok(Kind::Tar)
+    } else {
+        Err(VxsError::new(
+            ErrorKind::Syntax,
+            format!(
+                "format d'archive inconnu : {} (.zip, .tar, .tar.gz, .tgz)",
+                p.display()
+            ),
+        ))
+    }
+}
+
+fn aio(p: &Path, e: impl std::fmt::Display) -> VxsError {
+    VxsError::new(ErrorKind::Io, format!("{} : {e}", p.display()))
+}
+
+/// Fichiers à archiver : (chemin sur le disque, nom dans l'archive).
+fn collect(src: &Path, name: &str, out: &mut Vec<(PathBuf, String)>) -> Result<()> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| aio(src, e))?;
+    if meta.file_type().is_symlink() {
+        return Ok(()); // les liens ne sont pas suivis
+    }
+    if meta.is_dir() {
+        out.push((src.to_path_buf(), format!("{name}/")));
+        let mut entries: Vec<_> = std::fs::read_dir(src)
+            .map_err(|e| aio(src, e))?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            collect(
+                &e.path(),
+                &format!("{name}/{}", e.file_name().to_string_lossy()),
+                out,
+            )?;
+        }
+    } else {
+        out.push((src.to_path_buf(), name.to_string()));
+    }
+    Ok(())
+}
+
+fn create(dest: &Path, kind: Kind, files: &[(PathBuf, String)]) -> Result<()> {
+    let f = std::fs::File::create(dest).map_err(|e| aio(dest, e))?;
+    match kind {
+        Kind::Zip => {
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (path, name) in files {
+                if name.ends_with('/') {
+                    z.add_directory(name.trim_end_matches('/'), opts)
+                        .map_err(|e| aio(dest, e))?;
+                } else {
+                    z.start_file(name, opts).map_err(|e| aio(dest, e))?;
+                    let mut src = std::fs::File::open(path).map_err(|e| aio(path, e))?;
+                    std::io::copy(&mut src, &mut z).map_err(|e| aio(path, e))?;
+                }
+            }
+            z.finish().map_err(|e| aio(dest, e))?;
+        }
+        Kind::Tar | Kind::TarGz => {
+            let w: Box<dyn Write> = if kind == Kind::TarGz {
+                Box::new(flate2::write::GzEncoder::new(
+                    f,
+                    flate2::Compression::default(),
+                ))
+            } else {
+                Box::new(f)
+            };
+            let mut t = tar::Builder::new(w);
+            t.follow_symlinks(false);
+            for (path, name) in files {
+                if name.ends_with('/') {
+                    t.append_dir(name.trim_end_matches('/'), path)
+                        .map_err(|e| aio(dest, e))?;
+                } else {
+                    t.append_path_with_name(path, name)
+                        .map_err(|e| aio(dest, e))?;
+                }
+            }
+            t.into_inner()
+                .map_err(|e| aio(dest, e))?
+                .flush()
+                .map_err(|e| aio(dest, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// Chemin sûr d'une entrée d'archive : relatif, sans `..`.
+fn safe_entry(name: &str) -> Option<PathBuf> {
+    let p = Path::new(name);
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::Normal(x) => out.push(x),
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+
+/// Contenu d'une archive : (nom, taille, dossier ?, lien ?).
+fn entries(file: &Path, kind: Kind) -> Result<Vec<(String, u64, bool, bool)>> {
+    let f = std::fs::File::open(file).map_err(|e| aio(file, e))?;
+    let mut out = Vec::new();
+    match kind {
+        Kind::Zip => {
+            let mut z = zip::ZipArchive::new(f).map_err(|e| aio(file, e))?;
+            for i in 0..z.len() {
+                let e = z.by_index(i).map_err(|e| aio(file, e))?;
+                let name = e.name().map_err(|e| aio(file, e))?.to_string();
+                out.push((name, e.size(), e.is_dir(), e.is_symlink()));
+            }
+        }
+        Kind::Tar | Kind::TarGz => {
+            let r: Box<dyn Read> = if kind == Kind::TarGz {
+                Box::new(flate2::read::GzDecoder::new(f))
+            } else {
+                Box::new(f)
+            };
+            let mut t = tar::Archive::new(r);
+            for e in t.entries().map_err(|e| aio(file, e))? {
+                let e = e.map_err(|e| aio(file, e))?;
+                let ty = e.header().entry_type();
+                let name = e
+                    .path()
+                    .map_err(|e| aio(file, e))?
+                    .to_string_lossy()
+                    .into_owned();
+                out.push((
+                    name,
+                    e.size(),
+                    ty.is_dir(),
+                    ty.is_symlink() || ty.is_hard_link(),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn extract(file: &Path, kind: Kind, dest: &Path, force: bool) -> Result<usize> {
+    // vérifie tout avant d'écrire quoi que ce soit
+    for (name, _, _, link) in entries(file, kind)? {
+        if link {
+            return Err(VxsError::new(
+                ErrorKind::Permission,
+                format!("refusé : l'archive contient un lien ({name})"),
+            ));
+        }
+        let Some(rel) = safe_entry(&name) else {
+            return Err(VxsError::new(
+                ErrorKind::Permission,
+                format!("refusé : chemin dangereux dans l'archive ({name})"),
+            ));
+        };
+        if !force && dest.join(&rel).is_file() {
+            return Err(VxsError::new(
+                ErrorKind::Io,
+                format!("{} existe déjà : ajoutez --force", dest.join(rel).display()),
+            ));
+        }
+    }
+    std::fs::create_dir_all(dest).map_err(|e| aio(dest, e))?;
+    let f = std::fs::File::open(file).map_err(|e| aio(file, e))?;
+    let mut count = 0;
+    let mut write_entry = |rel: PathBuf, is_dir: bool, r: &mut dyn Read| -> Result<()> {
+        let target = dest.join(rel);
+        if is_dir {
+            std::fs::create_dir_all(&target).map_err(|e| aio(&target, e))?;
+            return Ok(());
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| aio(parent, e))?;
+        }
+        let mut out = std::fs::File::create(&target).map_err(|e| aio(&target, e))?;
+        std::io::copy(r, &mut out).map_err(|e| aio(&target, e))?;
+        count += 1;
+        Ok(())
+    };
+    match kind {
+        Kind::Zip => {
+            let mut z = zip::ZipArchive::new(f).map_err(|e| aio(file, e))?;
+            for i in 0..z.len() {
+                let mut e = z.by_index(i).map_err(|e| aio(file, e))?;
+                let name = e.name().map_err(|e| aio(file, e))?.to_string();
+                let rel = safe_entry(&name).ok_or_else(|| aio(file, "chemin dangereux"))?;
+                let is_dir = e.is_dir();
+                write_entry(rel, is_dir, &mut e)?;
+            }
+        }
+        Kind::Tar | Kind::TarGz => {
+            let r: Box<dyn Read> = if kind == Kind::TarGz {
+                Box::new(flate2::read::GzDecoder::new(f))
+            } else {
+                Box::new(f)
+            };
+            let mut t = tar::Archive::new(r);
+            for e in t.entries().map_err(|e| aio(file, e))? {
+                let mut e = e.map_err(|e| aio(file, e))?;
+                let name = e
+                    .path()
+                    .map_err(|e| aio(file, e))?
+                    .to_string_lossy()
+                    .into_owned();
+                let rel = safe_entry(&name).ok_or_else(|| aio(file, "chemin dangereux"))?;
+                let ty = e.header().entry_type();
+                if ty.is_dir() || ty.is_file() {
+                    write_entry(rel, ty.is_dir(), &mut e)?;
+                }
+            }
+        }
+    }
+    Ok(count)
+}
+
+/// `archive create dest.zip source…`, `archive extract x.zip dossier`,
+/// `archive list x.zip`. Formats : .zip, .tar, .tar.gz/.tgz.
+fn archive(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("archive", args, &["force"])?;
+    let force = flags.iter().any(|f| f == "force");
+    const U: &str = "archive create dest.zip source…  |  archive extract fichier.zip dossier  |  archive list fichier.zip";
+    let Some(action) = vals.first() else {
+        return Err(usage(U));
+    };
+    let paths: Vec<PathBuf> = vals[1..]
+        .iter()
+        .map(|(v, s)| to_path(it, v, *s))
+        .collect::<Result<_>>()?;
+    match text(action, "action")?.as_str() {
+        "list" => {
+            let [file] = paths.as_slice() else {
+                return Err(usage(U));
+            };
+            it.check_read(file)?;
+            let list = entries(file, kind_of(file)?)?;
+            Ok(Value::List(
+                list.into_iter()
+                    .map(|(name, size, dir, link)| {
+                        let ty = if dir {
+                            "dir"
+                        } else if link {
+                            "symlink"
+                        } else {
+                            "file"
+                        };
+                        Value::Record(vec![
+                            ("name".into(), Value::String(name)),
+                            ("type".into(), Value::String(ty.into())),
+                            ("size".into(), Value::Size(size)),
+                        ])
+                    })
+                    .collect(),
+            ))
+        }
+        "create" => {
+            let [dest, sources @ ..] = paths.as_slice() else {
+                return Err(usage(U));
+            };
+            if sources.is_empty() {
+                return Err(usage(U));
+            }
+            let kind = kind_of(dest)?;
+            for s in sources {
+                it.check_read(s)?;
+            }
+            it.check_write(dest)?;
+            if dest.exists() && !force {
+                return Err(VxsError::new(
+                    ErrorKind::Io,
+                    format!("{} existe déjà : ajoutez --force", dest.display()),
+                ));
+            }
+            let logged: Vec<String> = paths.iter().map(|p| shown(p)).collect();
+            let (dest, sources) = (dest.clone(), sources.to_vec());
+            it.act("archive create", &logged, move |_| {
+                let mut files = Vec::new();
+                for s in &sources {
+                    let name = s
+                        .file_name()
+                        .map_or("racine".into(), |n| n.to_string_lossy().into_owned());
+                    collect(s, &name, &mut files)?;
+                }
+                create(&dest, kind, &files)?;
+                Ok(Value::Nothing)
+            })
+        }
+        "extract" => {
+            let [file, dest] = paths.as_slice() else {
+                return Err(usage(U));
+            };
+            let kind = kind_of(file)?;
+            it.check_read(file)?;
+            it.check_write(dest)?;
+            let (file, dest) = (file.clone(), dest.clone());
+            it.act(
+                "archive extract",
+                &[shown(&file), shown(&dest)],
+                move |_| extract(&file, kind, &dest, force).map(|n| Value::Int(n as i64)),
+            )
+        }
+        other => Err(VxsError::at(
+            ErrorKind::Syntax,
+            format!("action inconnue `{other}` ({U})"),
+            action.1,
+        )),
+    }
+}
+
+// =====================================================================
+// questions dans le terminal
+// =====================================================================
+
+fn ask(it: &mut Interpreter, prompt: &str) -> Result<String> {
+    it.prompt(prompt)?;
+    let mut line = String::new();
+    let n = it
+        .input
+        .read_line(&mut line)
+        .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+    if n == 0 {
+        return Err(VxsError::new(
+            ErrorKind::Io,
+            "aucune réponse : l'entrée standard est fermée",
+        ));
+    }
+    Ok(line.trim_end_matches(['\n', '\r']).to_string())
+}
+
+/// Lit une réponse sans l'afficher (mot de passe), si c'est un terminal.
+fn ask_secret(it: &mut Interpreter, prompt: &str) -> Result<String> {
+    use std::io::IsTerminal;
+    if !it.interactive_input || !std::io::stdin().is_terminal() {
+        return ask(it, prompt);
+    }
+    use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
+    it.prompt(prompt)?;
+    crossterm::terminal::enable_raw_mode()
+        .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+    let mut s = String::new();
+    let r = loop {
+        match read() {
+            Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"))
+                }
+                KeyCode::Char(c) => s.push(c),
+                KeyCode::Backspace => {
+                    s.pop();
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(e) => break Err(VxsError::new(ErrorKind::Io, e.to_string())),
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    println!();
+    r.map(|_| s)
+}
+
+/// `input "Votre nom ?" [--secret]` : lit une ligne.
+fn input(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("input", args, &["secret"])?;
+    max_args("input", &vals, 1)?;
+    let prompt = vals
+        .first()
+        .map(|v| format!("{} ", v.0))
+        .unwrap_or_else(|| "> ".into());
+    let answer = if flags.iter().any(|f| f == "secret") {
+        ask_secret(it, &prompt)?
+    } else {
+        ask(it, &prompt)?
+    };
+    Ok(Value::String(answer))
+}
+
+/// `confirm "Supprimer ?"` : vrai pour o/oui/y/yes ; non par défaut.
+fn confirm(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("confirm", args, &[])?;
+    max_args("confirm", &vals, 1)?;
+    let q = vals
+        .first()
+        .map(|v| v.0.to_string())
+        .unwrap_or_else(|| "Continuer ?".into());
+    for _ in 0..3 {
+        match ask(it, &format!("{q} [o/N] "))?
+            .trim()
+            .to_lowercase()
+            .as_str()
+        {
+            "o" | "oui" | "y" | "yes" => return Ok(Value::Bool(true)),
+            "" | "n" | "non" | "no" => return Ok(Value::Bool(false)),
+            _ => it.emit("répondez o (oui) ou n (non)")?,
+        }
+    }
+    Err(VxsError::new(ErrorKind::User, "pas de réponse valide"))
+}
+
+/// `[a, b, c] -> choose "Lequel ?"` : menu numéroté, renvoie l'élément choisi.
+fn choose(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("choose", args, &[])?;
+    max_args("choose", &vals, 1)?;
+    let Value::List(items) = input else {
+        return Err(VxsError::new(
+            ErrorKind::Type,
+            format!(
+                "`choose` attend une liste en entrée, reçu {}",
+                input.type_name()
+            ),
+        ));
+    };
+    if items.is_empty() {
+        return Err(VxsError::new(
+            ErrorKind::User,
+            "`choose` : la liste est vide",
+        ));
+    }
+    if let Some(q) = vals.first() {
+        it.emit(&q.0.to_string())?;
+    }
+    for (i, v) in items.iter().enumerate() {
+        let label = match v {
+            Value::Record(_) => v
+                .get("name")
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| v.to_string()),
+            _ => v.to_string(),
+        };
+        it.emit(&format!("  {}. {label}", i + 1))?;
+    }
+    for _ in 0..3 {
+        let a = ask(it, &format!("Choix (1-{}) : ", items.len()))?;
+        if let Ok(n) = a.trim().parse::<usize>() {
+            if (1..=items.len()).contains(&n) {
+                return Ok(items[n - 1].clone());
+            }
+        }
+        it.emit("numéro invalide")?;
+    }
+    Err(VxsError::new(ErrorKind::User, "pas de choix valide"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_entries_must_stay_inside() {
+        assert_eq!(safe_entry("a/b.txt"), Some(PathBuf::from("a/b.txt")));
+        assert_eq!(safe_entry("./a"), Some(PathBuf::from("a")));
+        assert!(safe_entry("../etc/passwd").is_none());
+        assert!(safe_entry("/etc/passwd").is_none());
+        assert!(safe_entry("a/../../b").is_none());
+    }
+}

@@ -14,13 +14,19 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 crossterm = "0.28"
 csv = "1.4.0"
 ctrlc = "3"
+flate2 = "1.1.11"
 ratatui = "0.29"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustyline = "14.0.0"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9.34"
 sha2 = "0.10"
+tar = "0.4.46"
 toml = "1.2.3"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+url = "2.5.9"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.8"

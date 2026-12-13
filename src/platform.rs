@@ -5,7 +5,13 @@ use std::path::{Path, PathBuf};
 /// Dossier personnel : `$HOME`, ou `%USERPROFILE%` sous Windows.
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
-        .or_else(|| if cfg!(windows) { std::env::var_os("USERPROFILE") } else { None })
+        .or_else(|| {
+            if cfg!(windows) {
+                std::env::var_os("USERPROFILE")
+            } else {
+                None
+            }
+        })
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
 }
@@ -56,7 +62,9 @@ pub fn find_executable(p: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+        p.metadata()
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
@@ -106,6 +114,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn verbatim_prefix_removed() {
-        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\C:\a")), PathBuf::from(r"C:\a"));
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\C:\a")),
+            PathBuf::from(r"C:\a")
+        );
     }
 }

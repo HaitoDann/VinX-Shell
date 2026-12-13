@@ -48,6 +48,12 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("min", "… -> min [.champ]", "Plus petite valeur.", &["[4, 2, 8] -> min"]),
     ("max", "… -> max [.champ]", "Plus grande valeur.", &["ls . -> max .modified"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
+    ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),
+    ("archive", "archive create dest.zip source… | extract fichier dossier | list fichier [--force]", "Crée, liste ou extrait des archives .zip, .tar, .tar.gz. Rien n'est écrit hors du dossier d'extraction ; les liens sont refusés.", &["archive create sauvegarde.tar.gz ./docs", "archive list sauvegarde.tar.gz", "archive extract sauvegarde.tar.gz ./restaure"]),
+    ("input", "input \"Question\" [--secret]", "Pose une question et renvoie la réponse (masquée avec --secret).", &["let nom = (input \"Votre nom ?\")"]),
+    ("confirm", "confirm \"Question\"", "Demande oui/non (non par défaut). Renvoie un booléen.", &["if (confirm \"Tout supprimer ?\") { rm ./tmp --recursive }"]),
+    ("choose", "liste -> choose \"Titre\"", "Affiche un menu numéroté et renvoie l'élément choisi.", &["let f = (ls *.txt -> choose \"Quel fichier ?\")"]),
     // ---- listes ----
     ("reverse", "… -> reverse", "Inverse une liste (ou un texte).", &["ls . -> sort .size -> reverse"]),
     ("uniq", "… -> uniq [.champ]", "Retire les doublons, en gardant le premier.", &["[1, 1, 2] -> uniq"]),
@@ -61,7 +67,9 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
 ];
 
 pub const TOPICS: &[(&str, &str)] = &[
-    ("syntaxe", "\
+    (
+        "syntaxe",
+        "\
 Les bases de VXS
   ls ~/docs                     une commande et ses arguments
   let nom = \"Ana\"               créer une variable (let mut pour la modifier)
@@ -76,14 +84,18 @@ Un pipeline peut continuer à la ligne suivante en commençant par ->.
 Les opérateurs s'entourent d'espaces : $x > 3. ^nom force un programme externe.
 Types : int (42), float (1.5), size (10kb, 2mb, 1kib), duration (500ms, 30s, 5min, 2h, 7d),
 date (now, now - 7d), string, path (~/a, ./b, /c), bool, null, list ([1, 2]),
-record ({nom: \"a\", n: 1})."),
-    ("needs", "\
+record ({nom: \"a\", n: 1}).",
+    ),
+    (
+        "needs",
+        "\
 Permissions d'un script (facultatif, en tête du script)
   needs {
       read    ~/docs, ~/photos      lire sous ces chemins
       write   ~/backup              lire et écrire sous ce chemin
       run     git, gzip             programmes externes autorisés (* = tous)
       net                           réseau ouvert (fermé sinon)
+      web     api.github.com        accès web à ce site seulement (http)
       env     EDITOR                variables d'environnement transmises en plus du minimum
       time    5min                  durée maximale du script
       memory  512mb                 mémoire maximale d'un programme externe (Linux)
@@ -92,14 +104,20 @@ Permissions d'un script (facultatif, en tête du script)
 Sans needs, un script a tous les droits, comme en bash (tout est journalisé).
 Avec needs, il n'a QUE ce qui est déclaré, vérifié par VXS et par le noyau (Landlock).
 Mode strict (VXS_STRICT=1) : les scripts sans needs sont refusés.
-`vxs check script.vxs` propose le bloc needs adapté. L'ancienne ligne `needs: …` reste acceptée."),
-    ("erreurs", "\
+`vxs check script.vxs` propose le bloc needs adapté. L'ancienne ligne `needs: …` reste acceptée.",
+    ),
+    (
+        "erreurs",
+        "\
 Gestion des erreurs : toute erreur arrête le script, sauf :
   let c = open ./conf.json ?          ? : null au lieu d'une erreur
   let h = $c.host ?? \"localhost\"      ?? : valeur par défaut si null ou erreur
   try { … } catch err { print $err.message }
-exit, Ctrl-C et la limite `time` ne sont jamais attrapés."),
-    ("fonctions", "\
+exit, Ctrl-C et la limite `time` ne sont jamais attrapés.",
+    ),
+    (
+        "fonctions",
+        "\
 Fonctions
   def taille(dossier: path) {
       ls $dossier -> sum .size     la dernière valeur est renvoyée (ou return)
@@ -112,8 +130,11 @@ Fonctions
 Paramètre = valeur : facultatif. --nom : interrupteur (vrai s'il est donné).
 --nom: type = valeur : option avec valeur.
 Une fonction ne voit que ses paramètres, $in, $env et $args.
-Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing."),
-    ("modules", "\
+Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing.",
+    ),
+    (
+        "modules",
+        "\
 Modules : ranger son code dans plusieurs fichiers
   use ./outils.vxs            charge les def du fichier (chemin relatif au script)
 Un module ne contient que des def (et des use) ; il ne déclare pas de needs.
@@ -122,22 +143,29 @@ Point d'entrée d'un script :
   # Range un dossier.               ce commentaire devient l'aide
   def main(dossier: path = ., --force, --max: int = 5) { … }
 VXS appelle main avec les arguments : vxs range.vxs ~/Téléchargements --max 3
-et génère l'aide : vxs range.vxs --help"),
-    ("securite", "\
+et génère l'aide : vxs range.vxs --help",
+    ),
+    (
+        "securite",
+        "\
 Ce que VXS protège
   - valeurs typées : une variable est toujours UN argument, jamais redécoupée ;
   - programmes lancés sans shell intermédiaire ;
   - needs vérifié par VXS et, sous Linux, par le noyau (Landlock) ;
   - environnement minimal transmis aux programmes d'un script ;
   - --dry-run et journal d'audit pour chaque action qui modifie le système ;
-  - vxs trust : refuse un script modifié depuis sa validation."),
-    ("outils", "\
+  - vxs trust : refuse un script modifié depuis sa validation.",
+    ),
+    (
+        "outils",
+        "\
 Outils
   vxs check script.vxs     vérifie sans exécuter et propose le bloc needs
   vxs ide script.vxs       éditeur dans le terminal (F5 exécuter, F6 simuler, F8 needs)
   vxs trust script.vxs     valide un script ; --require-trust n'exécute que ceux-là
   ~/.config/vxs/config.vxs exécuté au démarrage du REPL ; def prompt() { … } change l'invite
-  Ctrl-C                   interrompt la commande en cours"),
+  Ctrl-C                   interrompt la commande en cours",
+    ),
 ];
 
 /// Texte d'aide ; `None` donne la liste générale.
@@ -145,15 +173,28 @@ pub fn help(topic: Option<&str>) -> Result<String, String> {
     let Some(t) = topic else {
         let mut s = String::from("Commandes intégrées (help <commande> pour le détail) :\n");
         for (name, _, desc, _) in COMMANDS {
-            let short = desc.split(". ").next().unwrap_or(desc).trim_end_matches('.');
+            let short = desc
+                .split(". ")
+                .next()
+                .unwrap_or(desc)
+                .trim_end_matches('.');
             s.push_str(&format!("  {name:<9} {short}\n"));
         }
         s.push_str("\nSujets : ");
-        s.push_str(&TOPICS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "));
+        s.push_str(
+            &TOPICS
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
         s.push_str("\nEn ligne de commande : vxs check, vxs trust, vxs ide (voir vxs --help).");
         return Ok(s);
     };
-    if let Some((_, text)) = TOPICS.iter().find(|(n, _)| *n == t || (t == "sécurité" && *n == "securite")) {
+    if let Some((_, text)) = TOPICS
+        .iter()
+        .find(|(n, _)| *n == t || (t == "sécurité" && *n == "securite"))
+    {
         return Ok(text.to_string());
     }
     if let Some((name, usage, desc, ex)) = COMMANDS.iter().find(|(n, ..)| *n == t) {
@@ -163,7 +204,9 @@ pub fn help(topic: Option<&str>) -> Result<String, String> {
         }
         return Ok(s.trim_end().to_string());
     }
-    Err(format!("aucune aide pour `{t}` ; tapez `help` pour la liste"))
+    Err(format!(
+        "aucune aide pour `{t}` ; tapez `help` pour la liste"
+    ))
 }
 
 #[cfg(test)]
@@ -173,7 +216,10 @@ mod tests {
     #[test]
     fn every_builtin_is_documented() {
         for n in crate::builtins::all_names() {
-            assert!(COMMANDS.iter().any(|(c, ..)| *c == n), "pas d'aide pour {n}");
+            assert!(
+                COMMANDS.iter().any(|(c, ..)| *c == n),
+                "pas d'aide pour {n}"
+            );
         }
     }
 
@@ -181,7 +227,10 @@ mod tests {
     fn examples_parse() {
         for (name, _, _, ex) in COMMANDS {
             for e in *ex {
-                assert!(crate::parser::parse(e).is_ok(), "exemple invalide pour {name} : {e}");
+                assert!(
+                    crate::parser::parse(e).is_ok(),
+                    "exemple invalide pour {name} : {e}"
+                );
             }
         }
     }

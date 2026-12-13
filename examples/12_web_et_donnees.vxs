@@ -1,0 +1,25 @@
+# Étape 8 : le web, une petite base de données, des archives, des questions.
+# Essayez d'abord : vxs --dry-run examples/12_web_et_donnees.vxs
+
+needs {
+    web     api.github.com
+    write   ./demo
+}
+
+mkdir ./demo
+
+# 1. Le web : seul api.github.com est autorisé (voir needs)
+let depot = (http get https://api.github.com/repos/rust-lang/rust)
+print "Rust a" $depot.stargazers_count "étoiles"
+
+# 2. Une base SQLite : les ? reçoivent les valeurs, sans injection possible
+sqlite ./demo/notes.db "CREATE TABLE IF NOT EXISTS notes (quand TEXT, texte TEXT)"
+let texte = (input "Une note ?")
+sqlite ./demo/notes.db "INSERT INTO notes VALUES (?, ?)" (now -> format-date "%Y-%m-%d %H:%M") $texte
+sqlite ./demo/notes.db "SELECT * FROM notes ORDER BY quand DESC"
+
+# 3. Une archive de la démo
+if (confirm "Archiver la démo ?") {
+    archive create ./demo/sauvegarde.tar.gz ./demo/notes.db --force
+    archive list ./demo/sauvegarde.tar.gz
+}

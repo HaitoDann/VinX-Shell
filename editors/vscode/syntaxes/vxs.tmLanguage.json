@@ -175,7 +175,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.vxs",
-          "match": "(?<=^|\\||->|\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help|clear|cls|now|sleep|split|join|replace|upper|lower|contains|starts-with|ends-with|matches|find|sum|avg|min|max|round|reverse|uniq|last|skip|group-by|date|format-date|into)(?![\\w-])"
+          "match": "(?<=^|\\||->|\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help|clear|cls|now|sleep|split|join|replace|upper|lower|contains|starts-with|ends-with|matches|find|sum|avg|min|max|round|reverse|uniq|last|skip|group-by|date|format-date|into|http|sqlite|archive|input|confirm|choose)(?![\\w-])"
         },
         {
           "name": "entity.name.function.call.vxs",
@@ -204,7 +204,7 @@
           "include": "#comment"
         },
         {
-          "match": "^\\s*(read|write|run|net|env|time|memory|all)\\b",
+          "match": "^\\s*(read|write|run|net|web|env|time|memory|all)\\b",
           "captures": {
             "1": {
               "name": "support.type.capability.vxs"

@@ -9,6 +9,7 @@ pub mod audit;
 pub mod builtins;
 pub mod check;
 pub mod error;
+pub mod extras;
 pub mod formats;
 pub mod fsops;
 pub mod help;

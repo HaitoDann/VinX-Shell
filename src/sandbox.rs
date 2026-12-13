@@ -39,7 +39,10 @@ pub fn limit_memory(cmd: &mut std::process::Command, bytes: u64) {
     use std::os::unix::process::CommandExt;
     unsafe {
         cmd.pre_exec(move || {
-            let lim = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+            let lim = libc::rlimit {
+                rlim_cur: bytes as libc::rlim_t,
+                rlim_max: bytes as libc::rlim_t,
+            };
             if libc::setrlimit(libc::RLIMIT_AS, &lim) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -73,92 +76,122 @@ pub fn confine(
 
 #[cfg(target_os = "linux")]
 mod linux {
-use super::warn_once;
-use crate::error::{ErrorKind, Result, VxsError};
-use crate::permissions::{Capability, Policy};
-use landlock::{
-    Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreated,
-    RulesetCreatedAttr, ABI,
-};
-use std::path::Path;
-
-/// Dossiers système lisibles et exécutables par tout programme confiné.
-const SYSTEM_READ: &[&str] = &["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/run"];
-/// Fichiers spéciaux accessibles en écriture.
-const SYSTEM_WRITE: &[&str] = &["/dev/null", "/dev/zero", "/dev/tty", "/dev/pts", "/dev/urandom", "/dev/random"];
-
-const TARGET_ABI: ABI = ABI::V4;
-
-/// Version de Landlock fournie par le noyau (`None` si absent).
-pub fn abi_version() -> Option<i32> {
-    // LANDLOCK_CREATE_RULESET_VERSION = 1
-    let v = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
-    (v > 0).then_some(v as i32)
-}
-
-fn ll_err(e: impl std::fmt::Display) -> VxsError {
-    VxsError::new(ErrorKind::Permission, format!("confinement impossible : {e}"))
-}
-
-/// Construit les règles Landlock correspondant à la politique.
-/// `None` : rien à confiner (politique sans restriction).
-pub fn build(policy: &Policy) -> Result<Option<RulesetCreated>> {
-    if policy.is_unrestricted() {
-        return Ok(None);
-    }
-    let caps = policy.capabilities();
-    let net_allowed = caps.iter().any(|c| matches!(c, Capability::NetAll));
-    let read = AccessFs::from_read(TARGET_ABI);
-    let all = AccessFs::from_all(TARGET_ABI);
-
-    let mut rs = Ruleset::default().set_compatibility(CompatLevel::BestEffort).handle_access(all).map_err(ll_err)?;
-    if !net_allowed {
-        rs = rs.handle_access(AccessNet::from_all(TARGET_ABI)).map_err(ll_err)?;
-    }
-    let mut created = rs.create().map_err(ll_err)?;
-    let add = |created: RulesetCreated, path: &Path, access| -> Result<RulesetCreated> {
-        match PathFd::new(path) {
-            Ok(fd) => created.add_rule(PathBeneath::new(fd, access)).map_err(ll_err),
-            Err(_) => Ok(created), // chemin absent : ignoré
-        }
+    use super::warn_once;
+    use crate::error::{ErrorKind, Result, VxsError};
+    use crate::permissions::{Capability, Policy};
+    use landlock::{
+        Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
+        RulesetAttr, RulesetCreated, RulesetCreatedAttr, ABI,
     };
-    for p in SYSTEM_READ {
-        created = add(created, Path::new(p), read)?;
-    }
-    for p in SYSTEM_WRITE {
-        created = add(created, Path::new(p), all & !AccessFs::Execute)?;
-    }
-    for c in caps {
-        created = match c {
-            Capability::FsRead(p) => add(created, p, read)?,
-            Capability::FsWrite(p) => add(created, p, all)?,
-            _ => created,
-        };
-    }
-    Ok(Some(created))
-}
+    use std::path::Path;
 
-/// Applique le confinement au programme qui va être lancé.
-pub fn confine(cmd: &mut std::process::Command, policy: &Policy, _cwd: &Path) -> Result<()> {
-    let Some(ruleset) = build(policy)? else { return Ok(()) };
-    match abi_version() {
-        None => warn_once("Landlock est absent de ce noyau : les programmes externes ne sont pas confinés"),
-        Some(v) if v < 4 && !policy.capabilities().contains(&Capability::NetAll) => {
-            warn_once("ce noyau ne permet pas de confiner le réseau (Landlock < v4) : net.none n'est pas appliqué aux programmes externes")
+    /// Dossiers système lisibles et exécutables par tout programme confiné.
+    const SYSTEM_READ: &[&str] = &[
+        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys",
+        "/dev", "/run",
+    ];
+    /// Fichiers spéciaux accessibles en écriture.
+    const SYSTEM_WRITE: &[&str] = &[
+        "/dev/null",
+        "/dev/zero",
+        "/dev/tty",
+        "/dev/pts",
+        "/dev/urandom",
+        "/dev/random",
+    ];
+
+    const TARGET_ABI: ABI = ABI::V4;
+
+    /// Version de Landlock fournie par le noyau (`None` si absent).
+    pub fn abi_version() -> Option<i32> {
+        // LANDLOCK_CREATE_RULESET_VERSION = 1
+        let v = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                std::ptr::null::<u8>(),
+                0usize,
+                1u32,
+            )
+        };
+        (v > 0).then_some(v as i32)
+    }
+
+    fn ll_err(e: impl std::fmt::Display) -> VxsError {
+        VxsError::new(
+            ErrorKind::Permission,
+            format!("confinement impossible : {e}"),
+        )
+    }
+
+    /// Construit les règles Landlock correspondant à la politique.
+    /// `None` : rien à confiner (politique sans restriction).
+    pub fn build(policy: &Policy) -> Result<Option<RulesetCreated>> {
+        if policy.is_unrestricted() {
+            return Ok(None);
         }
-        _ => {}
-    }
-    let mut slot = Some(ruleset);
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        // Exécuté dans le processus enfant, entre fork et exec.
-        cmd.pre_exec(move || {
-            if let Some(rs) = slot.take() {
-                rs.restrict_self().map_err(|e| std::io::Error::other(e.to_string()))?;
+        let caps = policy.capabilities();
+        let net_allowed = caps.iter().any(|c| matches!(c, Capability::NetAll));
+        let read = AccessFs::from_read(TARGET_ABI);
+        let all = AccessFs::from_all(TARGET_ABI);
+
+        let mut rs = Ruleset::default()
+            .set_compatibility(CompatLevel::BestEffort)
+            .handle_access(all)
+            .map_err(ll_err)?;
+        if !net_allowed {
+            rs = rs
+                .handle_access(AccessNet::from_all(TARGET_ABI))
+                .map_err(ll_err)?;
+        }
+        let mut created = rs.create().map_err(ll_err)?;
+        let add = |created: RulesetCreated, path: &Path, access| -> Result<RulesetCreated> {
+            match PathFd::new(path) {
+                Ok(fd) => created
+                    .add_rule(PathBeneath::new(fd, access))
+                    .map_err(ll_err),
+                Err(_) => Ok(created), // chemin absent : ignoré
             }
-            Ok(())
-        });
+        };
+        for p in SYSTEM_READ {
+            created = add(created, Path::new(p), read)?;
+        }
+        for p in SYSTEM_WRITE {
+            created = add(created, Path::new(p), all & !AccessFs::Execute)?;
+        }
+        for c in caps {
+            created = match c {
+                Capability::FsRead(p) => add(created, p, read)?,
+                Capability::FsWrite(p) => add(created, p, all)?,
+                _ => created,
+            };
+        }
+        Ok(Some(created))
     }
-    Ok(())
-}
+
+    /// Applique le confinement au programme qui va être lancé.
+    pub fn confine(cmd: &mut std::process::Command, policy: &Policy, _cwd: &Path) -> Result<()> {
+        let Some(ruleset) = build(policy)? else {
+            return Ok(());
+        };
+        match abi_version() {
+            None => warn_once("Landlock est absent de ce noyau : les programmes externes ne sont pas confinés"),
+            Some(v) if v < 4 && !policy.capabilities().contains(&Capability::NetAll) => warn_once(
+                "ce noyau ne permet pas de confiner le réseau (Landlock < v4) : net.none n'est pas appliqué aux programmes externes",
+            ),
+            _ => {}
+        }
+        let mut slot = Some(ruleset);
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            // Exécuté dans le processus enfant, entre fork et exec.
+            cmd.pre_exec(move || {
+                if let Some(rs) = slot.take() {
+                    rs.restrict_self()
+                        .map_err(|e| std::io::Error::other(e.to_string()))?;
+                }
+                Ok(())
+            });
+        }
+        Ok(())
+    }
 }

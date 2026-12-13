@@ -6,7 +6,11 @@ use vxs::{ErrorKind, Mode};
 
 #[cfg(unix)]
 fn entries(p: &std::path::Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(p).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    std::fs::read_to_string(p)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 #[test]
@@ -38,17 +42,34 @@ fn safety_rules() {
     assert!(e.message.contains("--force"), "{}", e.message);
     run_at("\"y\" | save ./f --force", d.path()).unwrap();
     assert_eq!(std::fs::read_to_string(d.path().join("f")).unwrap(), "y");
-    assert!(run_at("rm ./dir", d.path()).unwrap_err().message.contains("--recursive"));
-    assert_eq!(run_at("rm ~", d.path()).unwrap_err().kind, ErrorKind::Permission);
-    assert_eq!(run_at("rm /", d.path()).unwrap_err().kind, ErrorKind::Permission);
-    assert!(run_at("cp ./f ./dir\ncp ./f ./dir", d.path()).unwrap_err().message.contains("existe déjà"));
+    assert!(run_at("rm ./dir", d.path())
+        .unwrap_err()
+        .message
+        .contains("--recursive"));
+    assert_eq!(
+        run_at("rm ~", d.path()).unwrap_err().kind,
+        ErrorKind::Permission
+    );
+    assert_eq!(
+        run_at("rm /", d.path()).unwrap_err().kind,
+        ErrorKind::Permission
+    );
+    assert!(run_at("cp ./f ./dir\ncp ./f ./dir", d.path())
+        .unwrap_err()
+        .message
+        .contains("existe déjà"));
 }
 
 #[test]
 fn writes_need_fs_write() {
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir(d.path().join("lecture")).unwrap();
-    for bad in ["mkdir ./lecture/x", "\"a\" | save ./lecture/x", "rm ./lecture --recursive", "mkdir ./ailleurs"] {
+    for bad in [
+        "mkdir ./lecture/x",
+        "\"a\" | save ./lecture/x",
+        "rm ./lecture --recursive",
+        "mkdir ./ailleurs",
+    ] {
         let e = script_at(&format!("needs: fs.read ./lecture\n{bad}"), d.path()).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Permission, "{bad}");
     }
@@ -59,13 +80,20 @@ fn writes_need_fs_write() {
 fn dry_run_touches_nothing() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("f"), "x").unwrap();
-    let out = exec("mkdir ./n\nrm ./f\n\"a\" | save ./s\ncp ./f ./g\ntouch ./t", Mode::Interactive, |it| {
-        it.cwd = d.path().to_path_buf();
-        it.dry_run = true;
-    })
+    let out = exec(
+        "mkdir ./n\nrm ./f\n\"a\" | save ./s\ncp ./f ./g\ntouch ./t",
+        Mode::Interactive,
+        |it| {
+            it.cwd = d.path().to_path_buf();
+            it.dry_run = true;
+        },
+    )
     .unwrap();
     let root = d.path().display();
-    assert_eq!(out, format!("[DRY] mkdir {root}/n\n[DRY] rm {root}/f\n[DRY] save {root}/s\n[DRY] cp {root}/f {root}/g\n[DRY] touch {root}/t\n"));
+    assert_eq!(
+        out,
+        format!("[DRY] mkdir {root}/n\n[DRY] rm {root}/f\n[DRY] save {root}/s\n[DRY] cp {root}/f {root}/g\n[DRY] touch {root}/t\n")
+    );
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
 }
 
@@ -83,11 +111,22 @@ fn audit_log_records_actions_and_denials() {
     .unwrap();
     assert_eq!(out, "refusé\n");
     let e = entries(&log);
-    let actions: Vec<_> = e.iter().filter(|x| x["phase"] == "start").map(|x| x["action"].as_str().unwrap().to_string()).collect();
+    let actions: Vec<_> = e
+        .iter()
+        .filter(|x| x["phase"] == "start")
+        .map(|x| x["action"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(actions, ["mkdir", "exec"]);
-    assert_eq!(e.iter().filter(|x| x["phase"] == "end" && x["status"] == "ok").count(), 2);
+    assert_eq!(
+        e.iter()
+            .filter(|x| x["phase"] == "end" && x["status"] == "ok")
+            .count(),
+        2
+    );
     assert!(e.iter().any(|x| x["phase"] == "denied"));
-    assert!(e.iter().all(|x| x["phase"] == "denied" || x["script"].is_null() || x["script"] == "t.vxs"));
+    assert!(e
+        .iter()
+        .all(|x| x["phase"] == "denied" || x["script"].is_null() || x["script"] == "t.vxs"));
 }
 
 #[test]

@@ -29,12 +29,18 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 impl Audit {
     pub fn new(path: PathBuf, script: impl Into<String>) -> Self {
-        Audit { path, script: script.into(), counter: 0 }
+        Audit {
+            path,
+            script: script.into(),
+            counter: 0,
+        }
     }
 
     pub fn path(&self) -> &PathBuf {
@@ -43,7 +49,13 @@ impl Audit {
 
     fn write(&self, entry: serde_json::Value) -> Result<()> {
         let fail = |e: std::io::Error| {
-            VxsError::new(ErrorKind::Io, format!("journal d'audit inaccessible ({}) : {e} — action annulée", self.path.display()))
+            VxsError::new(
+                ErrorKind::Io,
+                format!(
+                    "journal d'audit inaccessible ({}) : {e} — action annulée",
+                    self.path.display()
+                ),
+            )
         };
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(fail)?;
@@ -62,7 +74,12 @@ impl Audit {
     }
 
     /// Inscrit le début d'une action ; renvoie son identifiant.
-    pub fn start(&mut self, action: &str, args: &[String], cwd: &std::path::Path) -> Result<String> {
+    pub fn start(
+        &mut self,
+        action: &str,
+        args: &[String],
+        cwd: &std::path::Path,
+    ) -> Result<String> {
         self.counter += 1;
         let id = format!("{}-{}", std::process::id(), self.counter);
         self.write(json!({
@@ -76,7 +93,9 @@ impl Audit {
     pub fn end(&self, id: &str, outcome: std::result::Result<(), &VxsError>) -> Result<()> {
         let entry = match outcome {
             Ok(()) => json!({"ts": now(), "id": id, "phase": "end", "status": "ok"}),
-            Err(e) => json!({"ts": now(), "id": id, "phase": "end", "status": "error", "error": e.message}),
+            Err(e) => {
+                json!({"ts": now(), "id": id, "phase": "end", "status": "error", "error": e.message})
+            }
         };
         self.write(entry)
     }
@@ -92,7 +111,11 @@ mod tests {
     use super::*;
 
     fn read(p: &std::path::Path) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(p).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        std::fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
     }
 
     #[test]
@@ -134,6 +157,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("fichier"), "").unwrap();
         let mut a = Audit::new(d.path().join("fichier/sous/audit.log"), "s");
-        assert_eq!(a.start("rm", &[], d.path()).unwrap_err().kind, ErrorKind::Io);
+        assert_eq!(
+            a.start("rm", &[], d.path()).unwrap_err().kind,
+            ErrorKind::Io
+        );
     }
 }

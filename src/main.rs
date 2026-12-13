@@ -59,7 +59,9 @@ fn exit_code(e: &vxs::VxsError) -> ExitCode {
 
 fn main() -> ExitCode {
     // Ctrl-C ne tue pas VXS : il interrompt l'action en cours.
-    let _ = ctrlc::set_handler(|| vxs::interpreter::INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst));
+    let _ = ctrlc::set_handler(|| {
+        vxs::interpreter::INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst)
+    });
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
@@ -112,29 +114,51 @@ fn main() -> ExitCode {
 
     let mut it = Interpreter::new(Policy::unrestricted());
     it.dry_run = dry_run;
-    it.set_var("args", Value::List(rest.into_iter().map(Value::String).collect()));
-    let script_name = file.clone().unwrap_or_else(|| if code.is_some() { "<-c>".into() } else { "<repl>".into() });
+    it.set_var(
+        "args",
+        Value::List(rest.into_iter().map(Value::String).collect()),
+    );
+    let script_name = file.clone().unwrap_or_else(|| {
+        if code.is_some() {
+            "<-c>".into()
+        } else {
+            "<repl>".into()
+        }
+    });
     match default_path() {
         Some(p) => it.audit = Some(Audit::new(p, script_name)),
-        None => return fail("impossible de déterminer l'emplacement du journal d'audit (définissez VXS_AUDIT_LOG)"),
+        None => return fail(
+            "impossible de déterminer l'emplacement du journal d'audit (définissez VXS_AUDIT_LOG)",
+        ),
     }
 
     let (src, name, mode) = match (code, file) {
         (Some(c), _) => (c, "<-c>".to_string(), Mode::Interactive),
         (None, Some(f)) => match std::fs::read(&f) {
             Ok(bytes) => {
-                let verified = Store::open_default().and_then(|st| st.verify(Path::new(&f), &bytes, require_trust));
+                let verified = Store::open_default()
+                    .and_then(|st| st.verify(Path::new(&f), &bytes, require_trust));
                 if let Err(e) = verified {
                     eprintln!("{e}");
                     return ExitCode::FAILURE;
                 }
                 // les modules importés passent la même vérification de confiance
                 if let Ok(store) = Store::open_default() {
-                    it.module_check = Some(Box::new(move |p: &Path, b: &[u8]| store.verify(p, b, require_trust)));
+                    it.module_check = Some(Box::new(move |p: &Path, b: &[u8]| {
+                        store.verify(p, b, require_trust)
+                    }));
                 }
-                it.script_dir = Some(std::env::current_dir().unwrap_or_default().join(Path::new(&f).parent().unwrap_or(Path::new(""))));
+                it.script_dir = Some(
+                    std::env::current_dir()
+                        .unwrap_or_default()
+                        .join(Path::new(&f).parent().unwrap_or(Path::new(""))),
+                );
                 it.script_name = Some(f.clone());
-                (String::from_utf8_lossy(&bytes).into_owned(), f, Mode::Script)
+                (
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                    f,
+                    Mode::Script,
+                )
             }
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         },
@@ -164,7 +188,10 @@ fn cmd_check(args: &[String]) -> ExitCode {
             Ok(s) => s,
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         };
-        let base = Path::new(f).parent().filter(|d| !d.as_os_str().is_empty()).map_or(cwd.clone(), |d| cwd.join(d));
+        let base = Path::new(f)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or(cwd.clone(), |d| cwd.join(d));
         let report = vxs::check::check_in(&src, &cwd, &home, &default_resolver, &base);
         errors |= report.has_errors();
         if json {
@@ -173,12 +200,20 @@ fn cmd_check(args: &[String]) -> ExitCode {
             println!("{}", report.render(&src, f));
         }
     }
-    if errors { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+    if errors {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn cmd_trust(args: &[String], add: bool) -> ExitCode {
     let [f] = args else {
-        return fail(if add { "usage : vxs trust script.vxs" } else { "usage : vxs untrust script.vxs" });
+        return fail(if add {
+            "usage : vxs trust script.vxs"
+        } else {
+            "usage : vxs untrust script.vxs"
+        });
     };
     let mut store = match Store::open_default() {
         Ok(s) => s,
@@ -235,11 +270,17 @@ struct VxsHelper {
 
 /// Commandes connues : builtins, fonctions, programmes du PATH.
 fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = vxs::builtins::all_names().map(|s| s.to_string()).chain(functions.iter().cloned()).collect();
+    let mut out: Vec<String> = vxs::builtins::all_names()
+        .map(|s| s.to_string())
+        .chain(functions.iter().cloned())
+        .collect();
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             if let Ok(rd) = std::fs::read_dir(dir) {
-                out.extend(rd.flatten().map(|e| vxs::platform::command_name(&e.file_name().to_string_lossy())));
+                out.extend(
+                    rd.flatten()
+                        .map(|e| vxs::platform::command_name(&e.file_name().to_string_lossy())),
+                );
             }
         }
     }
@@ -251,15 +292,31 @@ fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
 
 impl Completer for VxsHelper {
     type Candidate = Pair;
-    fn complete(&self, line: &str, pos: usize, ctx: &rustyline::Context<'_>) -> rustyline::Result<(usize, Vec<Pair>)> {
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        ctx: &rustyline::Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
         let before = &line[..pos];
-        let start = before.rfind(|c: char| c.is_whitespace() || "|;{(".contains(c)).map_or(0, |i| i + 1);
+        let start = before
+            .rfind(|c: char| c.is_whitespace() || "|;{(".contains(c))
+            .map_or(0, |i| i + 1);
         let word = &before[start..];
         let prev = before[..start].trim_end();
-        let command_pos = prev.is_empty() || prev.ends_with(['|', ';', '{', '(']) || prev.ends_with(" =");
+        let command_pos =
+            prev.is_empty() || prev.ends_with(['|', ';', '{', '(']) || prev.ends_with(" =");
         if command_pos && !word.contains('/') && !word.starts_with(['~', '.', '$', '"']) {
             let c = command_candidates(word, &self.functions);
-            return Ok((start, c.into_iter().map(|s| Pair { display: s.clone(), replacement: s }).collect()));
+            return Ok((
+                start,
+                c.into_iter()
+                    .map(|s| Pair {
+                        display: s.clone(),
+                        replacement: s,
+                    })
+                    .collect(),
+            ));
         }
         self.files.complete(line, pos, ctx)
     }
@@ -277,7 +334,11 @@ impl Highlighter for VxsHelper {
 }
 impl Validator for VxsHelper {
     fn validate(&self, ctx: &mut ValidationContext) -> rustyline::Result<ValidationResult> {
-        Ok(if is_incomplete(ctx.input()) { ValidationResult::Incomplete } else { ValidationResult::Valid(None) })
+        Ok(if is_incomplete(ctx.input()) {
+            ValidationResult::Incomplete
+        } else {
+            ValidationResult::Valid(None)
+        })
     }
 }
 impl Helper for VxsHelper {}
@@ -312,7 +373,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    rl.set_helper(Some(VxsHelper { files: FilenameCompleter::new(), functions: vec![] }));
+    rl.set_helper(Some(VxsHelper {
+        files: FilenameCompleter::new(),
+        functions: vec![],
+    }));
     let hist = history_path();
     if let Some(h) = &hist {
         let _ = rl.load_history(h);
@@ -327,7 +391,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
     if let Some(h) = rl.helper_mut() {
         h.functions = it.function_names();
     }
-    println!("VXS {} — `help` pour l'aide, `exit` ou Ctrl-D pour quitter.", env!("CARGO_PKG_VERSION"));
+    println!(
+        "VXS {} — `help` pour l'aide, `exit` ou Ctrl-D pour quitter.",
+        env!("CARGO_PKG_VERSION")
+    );
     loop {
         match rl.readline(&prompt(&mut it)) {
             Ok(line) => {

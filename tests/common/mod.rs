@@ -19,7 +19,11 @@ impl Write for Buf {
 }
 
 /// Exécute `src` ; `setup` permet de régler l'interpréteur (cwd, audit…).
-pub fn exec(src: &str, mode: Mode, setup: impl FnOnce(&mut Interpreter)) -> Result<String, VxsError> {
+pub fn exec(
+    src: &str,
+    mode: Mode,
+    setup: impl FnOnce(&mut Interpreter),
+) -> Result<String, VxsError> {
     let buf = Buf::default();
     let mut it = Interpreter::new(Policy::unrestricted());
     it.out = Box::new(buf.clone());

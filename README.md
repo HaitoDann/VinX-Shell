@@ -204,6 +204,21 @@ Ces commandes ne touchent pas au système : elles ne demandent aucune permission
 
 `open` décode automatiquement les fichiers `.json`, `.csv`, `.tsv`, `.toml`, `.yaml` (`--raw` pour garder le texte), et `save` encode selon l'extension du fichier. Voir `examples/10_bibliotheque.vxs`.
 
+### Web, base de données, archives, questions
+
+| Commande | Exemple | Droits nécessaires |
+|---|---|---|
+| `http get\|post\|put\|patch\|delete URL [corps]` | `http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count` | `web api.github.com` (ou `net`) |
+| `sqlite fichier.db "SQL avec ?" valeurs…` | `sqlite notes.db "SELECT * FROM notes WHERE auteur = ?" $nom` | `read` pour un SELECT, `write` sinon |
+| `archive create\|extract\|list` | `archive create sauvegarde.tar.gz ./docs` | `read` sur les sources, `write` sur la destination |
+| `input`, `confirm`, `choose` | `if (confirm "Continuer ?") { … }` | aucun |
+
+- `http` décode le JSON. Un code 4xx/5xx est une erreur (rattrapable avec `try`) ; `--full` renvoie `{status, headers, body}`. Les requêtes qui modifient (POST, PUT…) sont journalisées et simulées en `--dry-run`.
+- `sqlite` passe les valeurs en paramètres : pas d'injection SQL possible.
+- `archive` gère .zip, .tar, .tar.gz. Une archive ne peut rien écrire hors du dossier d'extraction, les liens sont refusés et rien n'est écrasé sans `--force`.
+
+Voir `examples/12_web_et_donnees.vxs`.
+
 ### Programmes externes
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
@@ -296,6 +311,8 @@ editors/vscode/   extension VS Code
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Entre deux programmes externes, les données passent par un tampon en mémoire et non par un flux.
 - L'interpolation n'accepte que des variables.
+- Pas encore d'exécution en parallèle.
+- `http` n'utilise pas `NO_PROXY`.
 
 ## Windows
 

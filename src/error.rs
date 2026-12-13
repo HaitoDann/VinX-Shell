@@ -58,7 +58,10 @@ impl ErrorKind {
 
     /// Vrai pour `return` et `exit`, qui traversent try/catch et `?`.
     pub fn is_control(self) -> bool {
-        matches!(self, ErrorKind::Return | ErrorKind::Exit(_) | ErrorKind::Interrupted | ErrorKind::Timeout)
+        matches!(
+            self,
+            ErrorKind::Return | ErrorKind::Exit(_) | ErrorKind::Interrupted | ErrorKind::Timeout
+        )
     }
 }
 
@@ -75,10 +78,20 @@ pub type Result<T> = std::result::Result<T, VxsError>;
 
 impl VxsError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        VxsError { kind, message: message.into(), span: None, payload: None }
+        VxsError {
+            kind,
+            message: message.into(),
+            span: None,
+            payload: None,
+        }
     }
     pub fn at(kind: ErrorKind, message: impl Into<String>, span: Span) -> Self {
-        VxsError { kind, message: message.into(), span: Some(span), payload: None }
+        VxsError {
+            kind,
+            message: message.into(),
+            span: Some(span),
+            payload: None,
+        }
     }
     /// Ajoute une position si l'erreur n'en a pas encore.
     pub fn with_span(mut self, span: Span) -> Self {
@@ -94,10 +107,15 @@ impl VxsError {
         let Some(span) = self.span else { return head };
         let start = span.start.min(source.len());
         let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
-        let line_end = source[start..].find('\n').map_or(source.len(), |i| start + i);
+        let line_end = source[start..]
+            .find('\n')
+            .map_or(source.len(), |i| start + i);
         let line_no = source[..start].matches('\n').count() + 1;
         let col = source[line_start..start].chars().count();
-        let width = source[start..span.end.clamp(start, line_end)].chars().count().max(1);
+        let width = source[start..span.end.clamp(start, line_end)]
+            .chars()
+            .count()
+            .max(1);
         format!(
             "{head}\n  --> {file}:{line_no}:{}\n   |\n   | {}\n   | {}{}",
             col + 1,

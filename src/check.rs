@@ -52,7 +52,9 @@ pub struct Report {
 
 impl Report {
     pub fn has_errors(&self) -> bool {
-        self.diagnostics.iter().any(|d| d.severity == Severity::Error)
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
     }
 
     /// Format machine (pour les éditeurs) : lignes et colonnes à partir de 1,
@@ -62,7 +64,13 @@ impl Report {
             let off = off.min(src.len());
             let before = &src[..src.floor_char_boundary(off)];
             let line = before.matches('\n').count() + 1;
-            let col = before.rsplit('\n').next().unwrap_or("").encode_utf16().count() + 1;
+            let col = before
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .encode_utf16()
+                .count()
+                + 1;
             (line, col)
         };
         let diags: Vec<serde_json::Value> = self
@@ -80,14 +88,20 @@ impl Report {
                 serde_json::json!({"severity": severity, "message": d.message, "line": line, "col": col, "end_line": end_line, "end_col": end_col})
             })
             .collect();
-        serde_json::json!({"diagnostics": diags, "suggested_needs": self.suggested_needs}).to_string()
+        serde_json::json!({"diagnostics": diags, "suggested_needs": self.suggested_needs})
+            .to_string()
     }
 
     /// Texte lisible, avec la ligne fautive soulignée.
     pub fn render(&self, src: &str, file: &str) -> String {
         let mut out = Vec::new();
         for d in &self.diagnostics {
-            let e = crate::error::VxsError { kind: crate::ErrorKind::Syntax, message: d.message.clone(), span: d.span, payload: None };
+            let e = crate::error::VxsError {
+                kind: crate::ErrorKind::Syntax,
+                message: d.message.clone(),
+                span: d.span,
+                payload: None,
+            };
             let r = e.render(src, file);
             out.push(r.replacen("erreur de syntaxe", d.severity.label(), 1));
         }
@@ -128,7 +142,12 @@ impl Sig {
         Sig {
             min: pos.iter().filter(|p| p.required()).count(),
             max: pos.len(),
-            options: f.params.iter().filter(|p| p.flag).map(|p| (p.name.clone(), !p.is_switch())).collect(),
+            options: f
+                .params
+                .iter()
+                .filter(|p| p.flag)
+                .map(|p| (p.name.clone(), !p.is_switch()))
+                .collect(),
         }
     }
 }
@@ -154,7 +173,11 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn diag(&mut self, severity: Severity, message: impl Into<String>, span: Span) {
-        self.report.diagnostics.push(Diagnostic { severity, message: message.into(), span: Some(span) });
+        self.report.diagnostics.push(Diagnostic {
+            severity,
+            message: message.into(),
+            span: Some(span),
+        });
     }
 
     fn lookup(&self, name: &str) -> Option<bool> {
@@ -165,11 +188,15 @@ impl Checker<'_> {
     }
 
     fn declare(&mut self, name: &str, mutable: bool) {
-        self.scopes.last_mut().unwrap().insert(name.to_string(), mutable);
+        self.scopes
+            .last_mut()
+            .unwrap()
+            .insert(name.to_string(), mutable);
     }
 
     fn with_scope(&mut self, vars: &[(&str, bool)], f: impl FnOnce(&mut Self)) {
-        self.scopes.push(vars.iter().map(|(n, m)| (n.to_string(), *m)).collect());
+        self.scopes
+            .push(vars.iter().map(|(n, m)| (n.to_string(), *m)).collect());
         f(self);
         self.scopes.pop();
     }
@@ -182,39 +209,69 @@ impl Checker<'_> {
 
     fn stmt(&mut self, s: &Stmt, top: bool) {
         match s {
-            Stmt::Let { name, mutable, value, .. } => {
+            Stmt::Let {
+                name,
+                mutable,
+                value,
+                ..
+            } => {
                 self.pipeline(value);
                 self.declare(name, *mutable);
             }
             Stmt::Assign { name, value, span } => {
                 self.pipeline(value);
                 match self.lookup(name) {
-                    None => self.diag(Severity::Error, format!("variable `{name}` inconnue (utilisez `let`)"), *span),
-                    Some(false) => self.diag(Severity::Error, format!("`{name}` n'est pas modifiable (déclarez-la avec `let mut`)"), *span),
+                    None => self.diag(
+                        Severity::Error,
+                        format!("variable `{name}` inconnue (utilisez `let`)"),
+                        *span,
+                    ),
+                    Some(false) => self.diag(
+                        Severity::Error,
+                        format!("`{name}` n'est pas modifiable (déclarez-la avec `let mut`)"),
+                        *span,
+                    ),
                     Some(true) => {}
                 }
             }
-            Stmt::If { cond, then, otherwise, .. } => {
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
                 self.expr(cond);
                 self.with_scope(&[], |c| c.block(then));
                 if let Some(o) = otherwise {
                     self.with_scope(&[], |c| c.block(o));
                 }
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For {
+                var, iter, body, ..
+            } => {
                 self.expr(iter);
                 self.with_scope(&[(var, false)], |c| c.block(body));
             }
-            Stmt::Try { body, catch_var, handler, .. } => {
+            Stmt::Try {
+                body,
+                catch_var,
+                handler,
+                ..
+            } => {
                 self.with_scope(&[], |c| c.block(body));
                 if let Some(h) = handler {
-                    let vars: Vec<(&str, bool)> = catch_var.iter().map(|v| (v.as_str(), false)).collect();
+                    let vars: Vec<(&str, bool)> =
+                        catch_var.iter().map(|v| (v.as_str(), false)).collect();
                     self.with_scope(&vars, |c| c.block(h));
                 }
             }
             Stmt::Def(f) => {
                 if !top {
-                    self.diag(Severity::Error, "`def` n'est autorisé qu'au niveau principal du script", f.span);
+                    self.diag(
+                        Severity::Error,
+                        "`def` n'est autorisé qu'au niveau principal du script",
+                        f.span,
+                    );
                 }
                 self.functions.insert(f.name.clone(), Sig::of(f));
                 for p in &f.params {
@@ -224,7 +281,8 @@ impl Checker<'_> {
                 }
                 let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
                 let was = std::mem::replace(&mut self.in_def, true);
-                let mut vars: Vec<(&str, bool)> = f.params.iter().map(|p| (p.name.as_str(), false)).collect();
+                let mut vars: Vec<(&str, bool)> =
+                    f.params.iter().map(|p| (p.name.as_str(), false)).collect();
                 vars.push(("in", false));
                 self.with_scope(&vars, |c| c.block(&f.body));
                 self.in_def = was;
@@ -240,7 +298,11 @@ impl Checker<'_> {
             }
             Stmt::Use { path, span } => {
                 if !top {
-                    self.diag(Severity::Error, "`use` n'est autorisé qu'au niveau principal du script", *span);
+                    self.diag(
+                        Severity::Error,
+                        "`use` n'est autorisé qu'au niveau principal du script",
+                        *span,
+                    );
                 }
                 let base = self.base.clone();
                 self.load_module(path, &base, *span);
@@ -253,22 +315,46 @@ impl Checker<'_> {
     fn load_module(&mut self, path: &str, base: &Path, span: Span) {
         let p = permissions::expand(path, base, self.home);
         if p.extension().is_none_or(|e| e != "vxs") {
-            return self.diag(Severity::Error, format!("un module doit être un fichier .vxs : {path}"), span);
+            return self.diag(
+                Severity::Error,
+                format!("un module doit être un fichier .vxs : {path}"),
+                span,
+            );
         }
         if !self.modules.insert(permissions::resolve(&p)) {
             return;
         }
         let src = match std::fs::read_to_string(&p) {
             Ok(s) => s,
-            Err(e) => return self.diag(Severity::Error, format!("module introuvable {} : {e}", p.display()), span),
+            Err(e) => {
+                return self.diag(
+                    Severity::Error,
+                    format!("module introuvable {} : {e}", p.display()),
+                    span,
+                )
+            }
         };
         let (needs, body) = permissions::extract_needs(&src);
         if needs.is_some() {
-            self.diag(Severity::Error, format!("{} : un module ne déclare pas de needs", p.display()), span);
+            self.diag(
+                Severity::Error,
+                format!("{} : un module ne déclare pas de needs", p.display()),
+                span,
+            );
         }
         let program = match parser::parse(&body) {
             Ok(pr) => pr,
-            Err(e) => return self.diag(Severity::Error, format!("erreur dans le module {} : {}", p.display(), e.render(&src, path).lines().next().unwrap_or("")), span),
+            Err(e) => {
+                return self.diag(
+                    Severity::Error,
+                    format!(
+                        "erreur dans le module {} : {}",
+                        p.display(),
+                        e.render(&src, path).lines().next().unwrap_or("")
+                    ),
+                    span,
+                )
+            }
         };
         let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
         for st in &program.stmts {
@@ -277,7 +363,14 @@ impl Checker<'_> {
                     self.functions.insert(f.name.clone(), Sig::of(f));
                 }
                 Stmt::Use { path, .. } => self.load_module(path, &dir, span),
-                _ => self.diag(Severity::Error, format!("{} : un module ne contient que des `def` et des `use`", p.display()), span),
+                _ => self.diag(
+                    Severity::Error,
+                    format!(
+                        "{} : un module ne contient que des `def` et des `use`",
+                        p.display()
+                    ),
+                    span,
+                ),
             }
         }
     }
@@ -317,22 +410,45 @@ impl Checker<'_> {
                 let mut skip = false;
                 for a in &c.args {
                     match a {
-                        Arg::Flag { name, span } => match sig.options.iter().find(|(o, _)| *o == name.replace('-', "_")) {
+                        Arg::Flag { name, span } => match sig
+                            .options
+                            .iter()
+                            .find(|(o, _)| *o == name.replace('-', "_"))
+                        {
                             Some((_, takes)) => skip = *takes,
-                            None => self.diag(Severity::Error, format!("`{}` ne connaît pas l'option --{name}", c.name), *span),
+                            None => self.diag(
+                                Severity::Error,
+                                format!("`{}` ne connaît pas l'option --{name}", c.name),
+                                *span,
+                            ),
                         },
                         Arg::Positional(_) if skip => skip = false,
                         Arg::Positional(_) => count += 1,
                     }
                 }
                 if count < sig.min || count > sig.max {
-                    let expected = if sig.min == sig.max { format!("{}", sig.min) } else { format!("de {} à {}", sig.min, sig.max) };
-                    self.diag(Severity::Error, format!("`{}` attend {expected} argument(s), reçu {count}", c.name), c.span);
+                    let expected = if sig.min == sig.max {
+                        format!("{}", sig.min)
+                    } else {
+                        format!("de {} à {}", sig.min, sig.max)
+                    };
+                    self.diag(
+                        Severity::Error,
+                        format!("`{}` attend {expected} argument(s), reçu {count}", c.name),
+                        c.span,
+                    );
                 }
                 return;
             }
             if self.later_functions.contains_key(&c.name) {
-                self.diag(Severity::Error, format!("`{}` est utilisée avant sa définition : placez le `def` plus haut", c.name), c.span);
+                self.diag(
+                    Severity::Error,
+                    format!(
+                        "`{}` est utilisée avant sa définition : placez le `def` plus haut",
+                        c.name
+                    ),
+                    c.span,
+                );
                 return;
             }
             if builtins::lookup(&c.name).is_some() {
@@ -340,13 +456,21 @@ impl Checker<'_> {
             }
         }
         if (self.resolve)(&c.name) == CommandKind::Unknown {
-            self.diag(Severity::Warning, format!("commande introuvable sur ce système : `{}`", c.name), c.span);
+            self.diag(
+                Severity::Warning,
+                format!("commande introuvable sur ce système : `{}`", c.name),
+                c.span,
+            );
         }
         self.externals.insert(c.name.clone());
         if let Some(p) = &self.policy {
             if p.check_exec(&c.name).is_err() {
                 self.missing = true;
-                self.diag(Severity::Error, format!("sera refusé : ajoutez `run {}` dans needs", c.name), c.span);
+                self.diag(
+                    Severity::Error,
+                    format!("sera refusé : ajoutez `run {}` dans needs", c.name),
+                    c.span,
+                );
             }
         }
     }
@@ -362,18 +486,30 @@ impl Checker<'_> {
             self.reads.insert(raw.to_string());
         }
         if let Some(p) = &self.policy {
-            let r = if write { p.check_write(&path) } else { p.check_read(&path) };
+            let r = if write {
+                p.check_write(&path)
+            } else {
+                p.check_read(&path)
+            };
             if r.is_err() {
                 self.missing = true;
                 let kind = if write { "write" } else { "read" };
-                self.diag(Severity::Error, format!("sera refusé : `{raw}` n'est pas couvert par `{kind}` dans needs"), span);
+                self.diag(
+                    Severity::Error,
+                    format!("sera refusé : `{raw}` n'est pas couvert par `{kind}` dans needs"),
+                    span,
+                );
             }
         }
     }
 
     fn var_ref(&mut self, name: &str, span: Span) {
         if self.lookup(name).is_none() {
-            self.diag(Severity::Error, format!("variable `${name}` inconnue"), span);
+            self.diag(
+                Severity::Error,
+                format!("variable `${name}` inconnue"),
+                span,
+            );
         }
     }
 
@@ -388,7 +524,9 @@ impl Checker<'_> {
                     }
                 }
             }
-            ExprKind::Access(inner, _) | ExprKind::Unary(_, inner) | ExprKind::Try(inner) => self.expr(inner),
+            ExprKind::Access(inner, _) | ExprKind::Unary(_, inner) | ExprKind::Try(inner) => {
+                self.expr(inner)
+            }
             ExprKind::List(items) => items.iter().for_each(|i| self.expr(i)),
             ExprKind::Record(fields) => fields.iter().for_each(|(_, v)| self.expr(v)),
             ExprKind::Binary(_, l, r) => {
@@ -407,27 +545,47 @@ pub fn check(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> Comma
 
 /// Comme [`check`], les `use ./x.vxs` étant cherchés dans `base`
 /// (le dossier du script).
-pub fn check_in(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> CommandKind, base: &Path) -> Report {
+pub fn check_in(
+    src: &str,
+    cwd: &Path,
+    home: &Path,
+    resolve: &dyn Fn(&str) -> CommandKind,
+    base: &Path,
+) -> Report {
     let mut report = Report::default();
     let (needs, body) = permissions::extract_needs(src);
     let mut policy = None;
     if let Some((n, span)) = &needs {
         match permissions::parse_needs(n, cwd, home) {
             Ok(caps) => policy = Some(Policy::from_caps(caps)),
-            Err(e) => report.diagnostics.push(Diagnostic { severity: Severity::Error, message: e.message, span: Some(*span) }),
+            Err(e) => report.diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                message: e.message,
+                span: Some(*span),
+            }),
         }
     }
     let program = match parser::parse(&body) {
         Ok(p) => p,
         Err(e) => {
-            report.diagnostics.push(Diagnostic { severity: Severity::Error, message: e.message, span: e.span });
+            report.diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                message: e.message,
+                span: e.span,
+            });
             return report;
         }
     };
     let later_functions = program
         .stmts
         .iter()
-        .filter_map(|s| if let Stmt::Def(f) = s { Some((f.name.clone(), Sig::of(f))) } else { None })
+        .filter_map(|s| {
+            if let Stmt::Def(f) = s {
+                Some((f.name.clone(), Sig::of(f)))
+            } else {
+                None
+            }
+        })
         .collect();
     let mut c = Checker {
         report,
@@ -463,7 +621,9 @@ pub fn check_in(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> Co
     }
     if uses_something && (needs.is_none() || c.missing) {
         let mut lines = Vec::new();
-        let join = |it: &mut dyn Iterator<Item = &String>| it.map(String::as_str).collect::<Vec<_>>().join(", ");
+        let join = |it: &mut dyn Iterator<Item = &String>| {
+            it.map(String::as_str).collect::<Vec<_>>().join(", ")
+        };
         let reads: Vec<&String> = c.reads.iter().filter(|r| !c.writes.contains(*r)).collect();
         if !reads.is_empty() {
             lines.push(format!("    read   {}", join(&mut reads.into_iter())));
@@ -476,7 +636,9 @@ pub fn check_in(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> Co
         }
         c.report.suggested_needs = Some(format!("needs {{\n{}\n}}", lines.join("\n")));
     }
-    c.report.diagnostics.sort_by_key(|d| (d.span.map_or(usize::MAX, |s| s.start), d.severity));
+    c.report
+        .diagnostics
+        .sort_by_key(|d| (d.span.map_or(usize::MAX, |s| s.start), d.severity));
     c.report
 }
 
@@ -485,22 +647,38 @@ mod tests {
     use super::*;
 
     fn fake(name: &str) -> CommandKind {
-        if name == "git" { CommandKind::External } else { CommandKind::Unknown }
+        if name == "git" {
+            CommandKind::External
+        } else {
+            CommandKind::Unknown
+        }
     }
     fn run(src: &str) -> Report {
         check(src, Path::new("/projet"), Path::new("/home/u"), &fake)
     }
     fn messages(r: &Report) -> Vec<String> {
-        r.diagnostics.iter().map(|d| format!("{}: {}", d.severity.label(), d.message)).collect()
+        r.diagnostics
+            .iter()
+            .map(|d| format!("{}: {}", d.severity.label(), d.message))
+            .collect()
     }
 
     #[test]
     fn json_positions() {
         let src = "let é = 1\nprint $nope";
-        let r = check(src, Path::new("."), Path::new("/h"), &|_: &str| CommandKind::Builtin);
+        let r = check(src, Path::new("."), Path::new("/h"), &|_: &str| {
+            CommandKind::Builtin
+        });
         let v: serde_json::Value = serde_json::from_str(&r.to_json(src)).unwrap();
         let d = &v["diagnostics"][0];
-        assert_eq!((d["line"].as_u64(), d["col"].as_u64(), d["severity"].as_str()), (Some(2), Some(7), Some("error")));
+        assert_eq!(
+            (
+                d["line"].as_u64(),
+                d["col"].as_u64(),
+                d["severity"].as_str()
+            ),
+            (Some(2), Some(7), Some("error"))
+        );
     }
 
     #[test]
@@ -519,7 +697,8 @@ mod tests {
 
     #[test]
     fn variables() {
-        let r = run("print $x\nlet a = 1\na = 2\nfor i in [1] { print $i }\nprint $i\nprint \"$y\"");
+        let r =
+            run("print $x\nlet a = 1\na = 2\nfor i in [1] { print $i }\nprint $i\nprint \"$y\"");
         let m = messages(&r);
         assert!(m.iter().any(|x| x.contains("`$x` inconnue")), "{m:?}");
         assert!(m.iter().any(|x| x.contains("pas modifiable")), "{m:?}");
@@ -541,9 +720,16 @@ mod tests {
     #[test]
     fn suggests_needs_without_needs_line() {
         let r = run("ls ~/docs\ncp ~/docs/a ./sauvegarde\ngit status\nnope");
-        assert_eq!(r.suggested_needs.as_deref(), Some("needs {\n    read   ~/docs, ~/docs/a\n    write  ./sauvegarde\n    run    git, nope\n}"));
+        assert_eq!(
+            r.suggested_needs.as_deref(),
+            Some("needs {\n    read   ~/docs, ~/docs/a\n    write  ./sauvegarde\n    run    git, nope\n}")
+        );
         let m = messages(&r);
-        assert!(m.iter().any(|x| x.contains("introuvable") && x.contains("nope")), "{m:?}");
+        assert!(
+            m.iter()
+                .any(|x| x.contains("introuvable") && x.contains("nope")),
+            "{m:?}"
+        );
         assert!(m.iter().any(|x| x.contains("tous les droits")), "{m:?}");
     }
 
@@ -553,7 +739,11 @@ mod tests {
         let m = messages(&r);
         assert!(!m.iter().any(|x| x.contains("`./docs` n'est pas")), "{m:?}");
         assert!(m.iter().any(|x| x.contains("`./secret`")), "{m:?}");
-        assert!(m.iter().any(|x| x.contains("`./docs/x`") && x.contains("write")), "{m:?}");
+        assert!(
+            m.iter()
+                .any(|x| x.contains("`./docs/x`") && x.contains("write")),
+            "{m:?}"
+        );
         assert!(m.iter().any(|x| x.contains("`run git`")), "{m:?}");
         assert!(r.suggested_needs.is_some());
     }
@@ -562,7 +752,10 @@ mod tests {
     fn needs_block_is_checked() {
         let r = run("needs {\n    read ./docs\n    run git\n}\nls ./docs\nmkdir ./x\ngit log");
         let m = messages(&r);
-        assert!(m.iter().any(|x| x.contains("`./x`") && x.contains("write")), "{m:?}");
+        assert!(
+            m.iter().any(|x| x.contains("`./x`") && x.contains("write")),
+            "{m:?}"
+        );
         assert!(!m.iter().any(|x| x.contains("git")), "{m:?}");
         assert!(run("needs all\nmkdir ./x").diagnostics.is_empty());
     }
@@ -576,6 +769,8 @@ mod tests {
     fn render_mentions_file() {
         let src = "print $x";
         assert!(run(src).render(src, "a.vxs").contains("a.vxs:1:7"));
-        assert!(run("print 1").render("print 1", "a.vxs").contains("aucun problème"));
+        assert!(run("print 1")
+            .render("print 1", "a.vxs")
+            .contains("aucun problème"));
     }
 }

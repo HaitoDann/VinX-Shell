@@ -28,12 +28,19 @@ fn io(e: impl std::fmt::Display) -> VxsError {
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn key(script: &Path) -> Result<String> {
-    let real = script.canonicalize().map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
-    Ok(crate::platform::strip_verbatim(real).to_string_lossy().into_owned())
+    let real = script
+        .canonicalize()
+        .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
+    Ok(crate::platform::strip_verbatim(real)
+        .to_string_lossy()
+        .into_owned())
 }
 
 pub struct Store {
@@ -55,7 +62,10 @@ impl Store {
     }
 
     pub fn open_default() -> Result<Store> {
-        Store::open(store_path().ok_or_else(|| io("emplacement introuvable (définissez VXS_TRUST_STORE)"))?)
+        Store::open(
+            store_path()
+                .ok_or_else(|| io("emplacement introuvable (définissez VXS_TRUST_STORE)"))?,
+        )
     }
 
     fn save(&self) -> Result<()> {
@@ -68,10 +78,14 @@ impl Store {
 
     /// Enregistre l'empreinte actuelle du script.
     pub fn trust(&mut self, script: &Path) -> Result<String> {
-        let bytes = std::fs::read(script).map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
+        let bytes = std::fs::read(script)
+            .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
         let hash = sha256(&bytes);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        self.entries.insert(key(script)?, json!({"sha256": hash, "trusted_at": now}));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.entries
+            .insert(key(script)?, json!({"sha256": hash, "trusted_at": now}));
         self.save()?;
         Ok(hash)
     }
@@ -122,7 +136,10 @@ mod tests {
         let store_file = d.path().join("store/trusted.json");
         let mut st = Store::open(store_file.clone()).unwrap();
         assert!(st.verify(&script, b"print 1", false).is_ok());
-        assert_eq!(st.verify(&script, b"print 1", true).unwrap_err().kind, ErrorKind::Permission);
+        assert_eq!(
+            st.verify(&script, b"print 1", true).unwrap_err().kind,
+            ErrorKind::Permission
+        );
 
         st.trust(&script).unwrap();
         let st = Store::open(store_file.clone()).unwrap();
@@ -139,6 +156,9 @@ mod tests {
 
     #[test]
     fn sha256_known_value() {
-        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

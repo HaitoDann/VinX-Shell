@@ -50,7 +50,11 @@ fn dates_and_now() {
     assert_eq!(run("print (now - (now - 1h))"), "1h\n");
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("a.txt"), "x").unwrap();
-    let out = run_at("ls . -> where .modified > now - 1d -> each { .name }", d.path()).unwrap();
+    let out = run_at(
+        "ls . -> where .modified > now - 1d -> each { .name }",
+        d.path(),
+    )
+    .unwrap();
     assert_eq!(out, "a.txt\n");
     let out = run_at("ls . -> first -> each { describe .modified }", d.path()).unwrap();
     assert_eq!(out, "date\n");
