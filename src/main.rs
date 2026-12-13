@@ -228,7 +228,7 @@ struct VxsHelper {
 
 /// Commandes connues : builtins, fonctions, programmes du PATH.
 fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = vxs::builtins::NAMES.iter().map(|s| s.to_string()).chain(functions.iter().cloned()).collect();
+    let mut out: Vec<String> = vxs::builtins::all_names().map(|s| s.to_string()).chain(functions.iter().cloned()).collect();
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             if let Ok(rd) = std::fs::read_dir(dir) {

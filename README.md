@@ -152,6 +152,21 @@ Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les v
 
 Règles de sécurité : rien n'est écrasé sans `--force`, `rm` refuse un dossier sans `--recursive`, et `/` ou le dossier personnel ne peuvent jamais être supprimés.
 
+### Bibliothèque standard
+
+Ces commandes ne touchent pas au système : elles ne demandent aucune permission. Tapez `help nom` pour le détail.
+
+| Catégorie | Commandes | Exemple |
+|---|---|---|
+| Texte | `split`, `join`, `replace` (`--regex`), `upper`, `lower`, `contains`, `starts-with`, `ends-with`, `matches`, `find` | `"a,b" -> split ","` |
+| Nombres | `sum`, `avg`, `min`, `max` (avec `.champ` facultatif), `round` | `ls . -> sum .size` |
+| Listes | `reverse`, `uniq`, `last`, `skip`, `group-by .champ` | `ls . -> group-by .type` |
+| Dates | `now`, `date "2026-03-01 14:30"`, `format-date "%d/%m/%Y"`, calculs `now - 7d` | `now -> format-date "%A %d"` |
+| Conversions | `into int\|float\|string\|size\|duration\|date` | `"42" -> into int` |
+| Formats | `from` / `to` `json`, `csv`, `tsv`, `toml`, `yaml` | `open ./ventes.csv -> sum .montant` |
+
+`open` décode automatiquement les fichiers `.json`, `.csv`, `.tsv`, `.toml`, `.yaml` (`--raw` pour garder le texte), et `save` encode selon l'extension du fichier. Voir `examples/10_bibliotheque.vxs`.
+
 ### Programmes externes
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.

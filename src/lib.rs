@@ -9,6 +9,7 @@ pub mod audit;
 pub mod builtins;
 pub mod check;
 pub mod error;
+pub mod formats;
 pub mod fsops;
 pub mod help;
 pub mod highlight;
@@ -19,6 +20,7 @@ pub mod parser;
 pub mod permissions;
 pub mod platform;
 pub mod sandbox;
+pub mod stdlib;
 pub mod trust;
 pub mod value;
 

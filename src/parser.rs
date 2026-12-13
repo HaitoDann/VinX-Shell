@@ -11,7 +11,7 @@ use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::lexer::{lex, StrPart, Token, TokenKind};
 
 /// Builtins dont les arguments sont des noms de champs.
-const FIELD_COMMANDS: &[&str] = &["sort", "select"];
+const FIELD_COMMANDS: &[&str] = &["sort", "select", "sum", "avg", "min", "max", "uniq", "group-by"];
 
 const KEYWORDS: &[&str] = &[
     "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try", "catch", "def", "return",

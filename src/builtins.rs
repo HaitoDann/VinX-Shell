@@ -20,6 +20,11 @@ type Split = (Vec<(Value, Span)>, Vec<String>);
 
 pub type BuiltinFn = fn(&mut Interpreter, Value, Vec<BArg>) -> Result<Value>;
 
+/// Toutes les commandes intégrées, bibliothèque standard comprise.
+pub fn all_names() -> impl Iterator<Item = &'static str> {
+    NAMES.iter().chain(crate::stdlib::NAMES).copied()
+}
+
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe", "mkdir", "rm", "cp", "mv",
     "save", "open", "from", "to", "error", "exit", "sandbox", "help", "clear", "cls", "now", "sleep",
@@ -53,7 +58,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "clear" | "cls" => clear,
         "now" => now,
         "sleep" => sleep,
-        _ => return None,
+        _ => return crate::stdlib::lookup(name),
     })
 }
 
@@ -313,20 +318,20 @@ fn describe(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Valu
 fn from(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("from", args, &[])?;
     match vals.as_slice() {
-        [(Value::String(f), _)] if f == "json" => match input {
-            Value::String(s) => Value::from_json_str(&s),
-            other => Err(err(format!("`from json` attend du texte, reçu {}", other.type_name()))),
+        [(Value::String(f), _)] => match input {
+            Value::String(s) => crate::formats::decode(f, &s),
+            other => Err(err(format!("`from {f}` attend du texte, reçu {}", other.type_name()))),
         },
-        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : from json")),
+        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : from json|csv|tsv|toml|yaml")),
     }
 }
 
-/// `to json` : valeur → texte JSON.
+/// `to json|csv|tsv|toml|yaml` : valeur → texte.
 fn to(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("to", args, &[])?;
     match vals.as_slice() {
-        [(Value::String(f), _)] if f == "json" => Ok(Value::String(input.to_json_string())),
-        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : to json")),
+        [(Value::String(f), _)] => crate::formats::encode(f, &input).map(Value::String),
+        _ => Err(VxsError::new(ErrorKind::Syntax, "usage : to json|csv|tsv|toml|yaml")),
     }
 }
 
@@ -392,7 +397,7 @@ mod tests {
 
     #[test]
     fn every_name_is_registered() {
-        for n in NAMES {
+        for n in all_names() {
             assert!(lookup(n).is_some(), "{n}");
         }
         assert!(lookup("curl").is_none());

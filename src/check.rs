@@ -218,7 +218,7 @@ impl Checker<'_> {
         for el in &p.elements {
             match el {
                 Element::Expr(e) => self.expr(e),
-                Element::Where { cond, .. } => self.expr(cond),
+                Element::Where { cond, .. } => self.with_scope(&[("it", false)], |c| c.expr(cond)),
                 Element::Command(c) => self.command(c),
                 Element::Each { var, body, .. } => {
                     let name = var.as_deref().unwrap_or("it");

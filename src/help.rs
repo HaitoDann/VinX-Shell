@@ -23,14 +23,41 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("rm", "rm chemin… [--recursive]", "Supprime. Un dossier demande --recursive ; / et le dossier personnel sont interdits. Demande fs.write. Journalisé.", &["rm ./vieux.log", "rm ./tmp --recursive"]),
     ("cp", "cp source destination [--recursive] [--force]", "Copie. N'écrase rien sans --force. Demande fs.read (source) et fs.write (destination). Journalisé.", &["cp ./a.txt ./sauvegarde"]),
     ("mv", "mv source destination [--force]", "Déplace ou renomme. Demande fs.write sur les deux. Journalisé.", &["mv ./brouillon.md ./final.md"]),
-    ("save", "… -> save fichier [--append] [--force]", "Écrit l'entrée dans un fichier (texte tel quel, le reste en JSON). Demande fs.write. Journalisé.", &["ls . -> to json -> save ./liste.json"]),
-    ("open", "open fichier [--raw]", "Lit un fichier : un .json est décodé, le reste donne du texte. Demande fs.read.", &["let conf = open ./conf.json"]),
-    ("from", "… -> from json", "Décode du texte JSON.", &["'{\"a\": 1}' -> from json"]),
-    ("to", "… -> to json", "Encode une valeur en JSON.", &["{nom: \"vxs\"} -> to json"]),
+    ("save", "… -> save fichier [--append] [--force]", "Écrit l'entrée dans un fichier. Le texte est écrit tel quel ; une valeur est encodée selon l'extension (.json, .csv, .yaml, .toml). Demande write. Journalisé.", &["ls . -> select .name .size -> save ./liste.csv"]),
+    ("open", "open fichier [--raw]", "Lit un fichier : .json, .csv, .tsv, .toml, .yaml/.yml sont décodés, le reste donne du texte (--raw : toujours du texte). Demande read.", &["let conf = open ./conf.toml", "open ./ventes.csv -> sum .montant"]),
+    ("from", "… -> from json|csv|tsv|toml|yaml", "Décode du texte dans ce format.", &["'{\"a\": 1}' -> from json"]),
+    ("to", "… -> to json|csv|tsv|toml|yaml", "Encode une valeur dans ce format.", &["{nom: \"vxs\"} -> to json"]),
     ("error", "error message…", "Lève une erreur (attrapable par try).", &["if $n < 0 { error \"n doit être positif\" }"]),
     ("exit", "exit [code]", "Termine le script (code 0 à 255).", &["exit 1"]),
     ("sandbox", "sandbox", "État du confinement des programmes externes (Landlock sous Linux).", &["print (sandbox)"]),
     ("help", "help [commande ou sujet]", "Cette aide.", &["help ls", "help needs"]),
+    // ---- texte ----
+    ("split", "… -> split [séparateur] [--regex]", "Découpe un texte en liste. Sans séparateur : sur les espaces.", &["\"a,b,c\" -> split \",\"", "\"un deux\" -> split"]),
+    ("join", "… -> join [séparateur]", "Assemble une liste en un texte.", &["[\"a\", \"b\"] -> join \", \""]),
+    ("replace", "… -> replace ancien nouveau [--regex]", "Remplace toutes les occurrences. Avec --regex, $1 reprend un groupe.", &["\"photo.jpeg\" -> replace \".jpeg\" \".jpg\"", "$t -> replace '(\\d+)' '[$1]' --regex"]),
+    ("upper", "… -> upper", "Met en majuscules (texte ou liste de textes).", &["\"vxs\" -> upper"]),
+    ("lower", "… -> lower", "Met en minuscules (texte ou liste de textes).", &["\"VXS\" -> lower"]),
+    ("contains", "… -> contains valeur", "Vrai si le texte contient ce morceau, ou si la liste contient cette valeur.", &["ls . -> where (.name -> contains \"2026\")"]),
+    ("starts-with", "… -> starts-with texte", "Vrai si le texte commence ainsi.", &["\"IMG_001.jpg\" -> starts-with \"IMG\""]),
+    ("ends-with", "… -> ends-with texte", "Vrai si le texte finit ainsi.", &["ls . -> where (.name -> ends-with \".pdf\")"]),
+    ("matches", "… -> matches regex", "Vrai si le texte correspond à l'expression régulière.", &["$date -> matches '^\\d{4}-\\d\\d-\\d\\d$'"]),
+    ("find", "… -> find regex", "Toutes les correspondances (ou le premier groupe ( ) de chacune).", &["open ./log.txt -> find 'ERREUR: (.*)'"]),
+    // ---- nombres ----
+    ("sum", "… -> sum [.champ]", "Somme de nombres, tailles ou durées.", &["[1, 2, 3] -> sum", "ls . -> sum .size"]),
+    ("avg", "… -> avg [.champ]", "Moyenne.", &["ls . -> avg .size"]),
+    ("min", "… -> min [.champ]", "Plus petite valeur.", &["[4, 2, 8] -> min"]),
+    ("max", "… -> max [.champ]", "Plus grande valeur.", &["ls . -> max .modified"]),
+    ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    // ---- listes ----
+    ("reverse", "… -> reverse", "Inverse une liste (ou un texte).", &["ls . -> sort .size -> reverse"]),
+    ("uniq", "… -> uniq [.champ]", "Retire les doublons, en gardant le premier.", &["[1, 1, 2] -> uniq"]),
+    ("last", "… -> last [n]", "Dernier élément, ou les n derniers.", &["ls . -> sort .modified -> last 3"]),
+    ("skip", "… -> skip [n]", "Saute les n premiers éléments (1 par défaut).", &["open ./data.csv --raw -> lines -> skip 1"]),
+    ("group-by", "… -> group-by .champ", "Regroupe par valeur du champ : une liste de {group, count, items}.", &["ls . -> group-by .type"]),
+    // ---- dates et conversions ----
+    ("date", "date texte", "Lit une date : 2026-03-01, 2026-03-01 14:30, 2026-03-01T14:30:00Z.", &["date \"2026-03-01\"", "ls . -> where .modified > (date \"2026-01-01\")"]),
+    ("format-date", "… -> format-date motif", "Écrit une date : %d jour, %m mois, %Y année, %H heure, %M minute, %A jour de la semaine.", &["now -> format-date \"%d/%m/%Y %H:%M\""]),
+    ("into", "… -> into type", "Conversion explicite : int, float, string, size, duration, date.", &["\"42\" -> into int", "\"2mb\" -> into size"]),
 ];
 
 pub const TOPICS: &[(&str, &str)] = &[
@@ -133,8 +160,8 @@ mod tests {
 
     #[test]
     fn every_builtin_is_documented() {
-        for n in crate::builtins::NAMES {
-            assert!(COMMANDS.iter().any(|(c, ..)| c == n), "pas d'aide pour {n}");
+        for n in crate::builtins::all_names() {
+            assert!(COMMANDS.iter().any(|(c, ..)| *c == n), "pas d'aide pour {n}");
         }
     }
 

@@ -145,7 +145,7 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
     let (vals, flags) = split("save", args, &["append", "force"])?;
     max_args("save", &vals, 1)?;
     let Some((v, sp)) = vals.first() else {
-        return Err(VxsError::new(ErrorKind::Syntax, "usage : … | save fichier"));
+        return Err(VxsError::new(ErrorKind::Syntax, "usage : … -> save fichier"));
     };
     let p = to_path(it, v, *sp)?;
     let append = flags.iter().any(|f| f == "append");
@@ -156,7 +156,11 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
     let text = match input {
         Value::String(t) => t,
         Value::Nothing => String::new(),
-        other => other.to_json_string(),
+        // format choisi d'après l'extension (.csv, .yaml, .toml…), JSON sinon
+        other => {
+            let fmt = p.extension().and_then(|e| crate::formats::for_extension(&e.to_string_lossy())).unwrap_or("json");
+            crate::formats::encode(fmt, &other)?
+        }
     };
     let label = if append { "save --append" } else { "save" };
     it.act(label, &[s(&p)], |_| {
@@ -184,8 +188,9 @@ pub fn open(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Valu
     it.check_read(&p)?;
     let bytes = std::fs::read(&p).map_err(|e| io(&p, e))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    if !flags.iter().any(|f| f == "raw") && p.extension().is_some_and(|e| e == "json") {
-        return Value::from_json_str(&text).map_err(|e| VxsError { message: format!("{} : {}", p.display(), e.message), ..e });
+    let fmt = p.extension().and_then(|e| crate::formats::for_extension(&e.to_string_lossy()));
+    if let (Some(fmt), false) = (fmt, flags.iter().any(|f| f == "raw")) {
+        return crate::formats::decode(fmt, &text).map_err(|e| VxsError { message: format!("{} : {}", p.display(), e.message), ..e });
     }
     Ok(Value::String(text))
 }

@@ -336,7 +336,11 @@ impl Interpreter {
         };
         let mut kept = Vec::new();
         for item in items {
-            if self.condition(cond, Some(&item))? {
+            // `$it` (et donc `.champ` dans une sous-commande) désigne l'élément
+            self.scopes.push(HashMap::from([("it".to_string(), Var { value: item.clone(), mutable: false })]));
+            let r = self.condition(cond, Some(&item));
+            self.scopes.pop();
+            if r? {
                 kept.push(item);
             }
         }
