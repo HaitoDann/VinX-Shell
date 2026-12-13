@@ -102,15 +102,27 @@ exit, Ctrl-C et la limite `time` ne sont jamais attrapés."),
     ("fonctions", "\
 Fonctions
   def taille(dossier: path) {
-      let mut total = 0b
-      for f in (ls $dossier) { total = $total + $f.size }
-      $total                       la dernière valeur est renvoyée (ou return)
+      ls $dossier -> sum .size     la dernière valeur est renvoyée (ou return)
   }
-  def gros(seuil: size) { $in -> where .size > $seuil }    $in : entrée du pipeline
+  def gros(seuil: size = 1mb) { $in -> where .size > $seuil }    $in : entrée du pipeline
+  def copier(src: path, dst: path, --force, --max: int = 10) { … }
   print (taille ~/docs)
-  ls . -> gros 1mb
+  ls . -> gros               seuil prend sa valeur par défaut
+  copier ./a ./b --force --max 3
+Paramètre = valeur : facultatif. --nom : interrupteur (vrai s'il est donné).
+--nom: type = valeur : option avec valeur.
 Une fonction ne voit que ses paramètres, $in, $env et $args.
 Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing."),
+    ("modules", "\
+Modules : ranger son code dans plusieurs fichiers
+  use ./outils.vxs            charge les def du fichier (chemin relatif au script)
+Un module ne contient que des def (et des use) ; il ne déclare pas de needs.
+Chaque module n'est chargé qu'une fois ; deux fonctions de même nom sont refusées.
+Point d'entrée d'un script :
+  # Range un dossier.               ce commentaire devient l'aide
+  def main(dossier: path = ., --force, --max: int = 5) { … }
+VXS appelle main avec les arguments : vxs range.vxs ~/Téléchargements --max 3
+et génère l'aide : vxs range.vxs --help"),
     ("securite", "\
 Ce que VXS protège
   - valeurs typées : une variable est toujours UN argument, jamais redécoupée ;

@@ -1,0 +1,26 @@
+# Module : outils pour les fichiers.
+# Un module ne contient que des `def` (et des `use`) ; il ne déclare pas de needs.
+
+use ./texte.vxs
+
+# Taille totale d'un dossier.
+def taille(dossier: path) {
+    ls $dossier -> sum .size
+}
+
+# Les fichiers plus gros que `seuil` (1mb par défaut).
+def gros(dossier: path, seuil: size = 1mb) {
+    ls $dossier -> where .type == "file" and .size > $seuil
+}
+
+# Les fichiers d'une extension donnée, ex. extension . "pdf".
+def extension(dossier: path, ext: string) {
+    ls $dossier -> where (.name -> ends-with ".$ext")
+}
+
+# Un résumé lisible d'un dossier.
+def resume(dossier: path) {
+    let n = (ls $dossier -> length)
+    let t = (taille $dossier)
+    titre "Dossier $dossier : $n éléments, $t"
+}

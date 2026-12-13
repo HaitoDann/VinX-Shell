@@ -118,6 +118,43 @@ ls ~/docs -> gros 1mb
 
 Une fonction ne voit que ses paramètres, `$in`, `$env` et `$args`, jamais les variables de l'appelant. Types possibles : `any`, `bool`, `int`, `float`, `size`, `duration`, `date`, `string`, `path`, `list`, `record`, `nothing`. `return` permet de sortir plus tôt.
 
+### Paramètres facultatifs et options
+
+```vxs
+def copier(src: path, dst: path = ./sauvegarde, --force, --max: int = 10) { … }
+
+copier ./a                       # dst prend sa valeur par défaut
+copier ./a ./b --force --max 3
+```
+
+`nom = valeur` rend un paramètre facultatif. `--nom` est un interrupteur (`true` s'il est donné). `--nom: type = valeur` est une option qui attend une valeur.
+
+### Modules et scripts avec arguments
+
+Un gros script se découpe en plusieurs fichiers :
+
+```vxs
+# lib/fichiers.vxs : un module ne contient que des def (et des use)
+def taille(dossier: path) { ls $dossier -> sum .size }
+```
+
+```vxs
+# range.vxs
+use ./lib/fichiers.vxs           # chemin relatif au script
+
+# Range un dossier et montre les gros fichiers.
+def main(dossier: path = ., --seuil: size = 1mb, --tri) {
+    print (taille $dossier)
+}
+```
+
+- Si un script définit `main`, VXS l'appelle avec les arguments de la ligne de commande, convertis selon leur type : `vxs range.vxs ~/Téléchargements --seuil 5mb --tri`.
+- `vxs range.vxs --help` affiche une aide générée à partir de la signature de `main` et du commentaire placé juste au-dessus.
+- Un module ne déclare pas de `needs` : c'est le script principal qui fixe les droits de tout le programme. Chaque module n'est chargé qu'une fois, un import circulaire est refusé, et deux fonctions de même nom provoquent une erreur.
+- Avec `vxs trust`, un module modifié depuis sa validation est refusé comme un script ; avec `--require-trust`, chaque module doit avoir été validé.
+
+Voir `examples/11_modules.vxs` et `examples/lib/`.
+
 ### Variables prédéfinies
 
 - `$env` : un record des variables d'environnement, par exemple `$env.HOME`.

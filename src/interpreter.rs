@@ -15,13 +15,16 @@ use crate::parser;
 use crate::permissions::{self, Policy};
 use crate::sandbox;
 use crate::value::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Vérifie un module (chemin, contenu) avant son chargement.
+pub type ModuleCheck = Box<dyn Fn(&Path, &[u8]) -> Result<()>>;
 
 /// Mis à vrai par le gestionnaire de Ctrl-C (installé par `main`).
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -58,6 +61,17 @@ pub struct Interpreter {
     deadline: Option<Instant>,
     /// Mode strict : un script sans `needs` est refusé (`VXS_STRICT=1`).
     pub strict: bool,
+    /// Dossier du script en cours : les `use ./x.vxs` partent de là.
+    pub script_dir: Option<PathBuf>,
+    /// Nom du script (pour `--help`).
+    pub script_name: Option<String>,
+    /// Vérification d'un module avant chargement (scripts de confiance).
+    pub module_check: Option<ModuleCheck>,
+    /// Modules déjà chargés, et ceux en cours de chargement (cycles).
+    loaded: HashSet<PathBuf>,
+    loading: Vec<PathBuf>,
+    /// Fichier d'où vient chaque fonction importée.
+    fn_origin: HashMap<String, PathBuf>,
 }
 
 /// Mode d'exécution d'un source.
@@ -89,6 +103,12 @@ impl Interpreter {
             sandbox: true,
             deadline: None,
             strict: std::env::var("VXS_STRICT").is_ok_and(|v| v == "1"),
+            script_dir: None,
+            script_name: None,
+            module_check: None,
+            loaded: HashSet::new(),
+            loading: Vec::new(),
+            fn_origin: HashMap::new(),
         }
     }
 
@@ -112,7 +132,199 @@ impl Interpreter {
         self.refresh_env();
         self.deadline = self.policy.time_limit().map(|d| Instant::now() + d);
         let program = parser::parse(&body)?;
-        self.run(&program)
+        self.run(&program)?;
+        // `def main(…)` : appelée automatiquement avec les arguments du script
+        if mode == Mode::Script {
+            if let Some(f) = self.functions.get("main").cloned() {
+                let raw: Vec<String> = match self.globals.get("args") {
+                    Some(Value::List(l)) => l.iter().map(|v| v.to_string()).collect(),
+                    _ => vec![],
+                };
+                if raw.iter().any(|a| a == "--help" || a == "-h") {
+                    let u = self.usage(&f)?;
+                    return self.emit(&u);
+                }
+                let args = self.cli_args(&f, &raw)?;
+                let v = self.call(&f, Value::Nothing, args, f.span)?;
+                let text = v.render();
+                if !text.is_empty() {
+                    self.emit(&text)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Arguments de la ligne de commande → arguments typés de `main`.
+    fn cli_args(&self, f: &FnDef, raw: &[String]) -> Result<Vec<BArg>> {
+        let hint = |m: String| VxsError::new(ErrorKind::Syntax, format!("{m} (voir --help)"));
+        let positional: Vec<&Param> = f.params.iter().filter(|p| !p.flag).collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        let mut n = 0;
+        while i < raw.len() {
+            let a = &raw[i];
+            i += 1;
+            if let Some(opt) = a.strip_prefix("--").filter(|o| !o.is_empty()) {
+                let (name, inline) = match opt.split_once('=') {
+                    Some((k, v)) => (k.replace('-', "_"), Some(v.to_string())),
+                    None => (opt.replace('-', "_"), None),
+                };
+                let Some(p) = f.params.iter().find(|p| p.flag && p.name == name) else {
+                    return Err(hint(format!("option inconnue --{opt}")));
+                };
+                out.push(BArg::Flag(name.clone(), Span::default()));
+                if !p.is_switch() {
+                    let v = match inline {
+                        Some(v) => v,
+                        None if i < raw.len() => {
+                            i += 1;
+                            raw[i - 1].clone()
+                        }
+                        None => return Err(hint(format!("--{opt} attend une valeur"))),
+                    };
+                    out.push(BArg::Val(self.parse_cli(p, &v)?, Span::default()));
+                }
+                continue;
+            }
+            let Some(p) = positional.get(n) else {
+                return Err(hint(format!("argument en trop : `{a}`")));
+            };
+            n += 1;
+            out.push(BArg::Val(self.parse_cli(p, a)?, Span::default()));
+        }
+        Ok(out)
+    }
+
+    /// Texte de la ligne de commande → valeur du type du paramètre.
+    fn parse_cli(&self, p: &Param, s: &str) -> Result<Value> {
+        let ty = p.ty.as_deref().unwrap_or("string");
+        let v = match ty {
+            "path" => Some(Value::Path(self.path_from(s))),
+            "int" => s.parse().ok().map(Value::Int),
+            "float" => s.parse().ok().map(Value::Float),
+            "size" => parser::parse_size(s).map(Value::Size),
+            "duration" => crate::value::parse_duration_ms(s).map(Value::Duration),
+            "date" => crate::stdlib::parse_date(s).map(Value::Date),
+            "bool" => match s {
+                "true" | "oui" | "yes" => Some(Value::Bool(true)),
+                "false" | "non" | "no" => Some(Value::Bool(false)),
+                _ => None,
+            },
+            _ => Some(Value::String(s.to_string())),
+        };
+        v.ok_or_else(|| VxsError::new(ErrorKind::Type, format!("`{}` attend {ty}, reçu `{s}` (voir --help)", p.name)))
+    }
+
+    /// Aide générée à partir de `def main(…)` et du commentaire au-dessus.
+    fn usage(&mut self, f: &FnDef) -> Result<String> {
+        let name = self.script_name.clone().unwrap_or_else(|| "script.vxs".into());
+        let show_default = |it: &mut Self, p: &Param| -> Result<String> {
+            Ok(match &p.default {
+                // un chemin s'affiche tel qu'il est écrit (`.` plutôt que /home/…)
+                Some(Expr { kind: ExprKind::Literal(Literal::Path(raw)), .. }) => format!("  (défaut : {raw})"),
+                Some(d) => format!("  (défaut : {})", it.expr(d, None)?),
+                None => String::new(),
+            })
+        };
+        let mut line = format!("Usage : vxs {name}");
+        for p in f.params.iter().filter(|p| !p.flag) {
+            line.push_str(&if p.required() { format!(" <{}>", p.name) } else { format!(" [{}]", p.name) });
+        }
+        if f.params.iter().any(|p| p.flag) {
+            line.push_str(" [options]");
+        }
+        let mut out = vec![line];
+        if let Some(d) = &f.doc {
+            out.push(String::new());
+            out.push(d.clone());
+        }
+        let args: Vec<&Param> = f.params.iter().filter(|p| !p.flag).collect();
+        if !args.is_empty() {
+            out.push(String::new());
+            out.push("Arguments :".into());
+            for p in args {
+                let d = show_default(self, p)?;
+                out.push(format!("  {:<22}{}{d}", p.name, p.ty.as_deref().unwrap_or("texte")));
+            }
+        }
+        out.push(String::new());
+        out.push("Options :".into());
+        for p in f.params.iter().filter(|p| p.flag) {
+            let left = if p.is_switch() {
+                format!("--{}", p.name.replace('_', "-"))
+            } else {
+                format!("--{} <{}>", p.name.replace('_', "-"), p.ty.as_deref().unwrap_or("texte"))
+            };
+            let d = show_default(self, p)?;
+            out.push(format!("  {left:<22}{}", d.trim_start()));
+        }
+        out.push(format!("  {:<22}affiche cette aide", "--help"));
+        Ok(out.iter().map(|l| l.trim_end()).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// `use ./outils.vxs` : charge les `def` d'un autre fichier (une seule fois).
+    fn use_module(&mut self, path: &str, span: Span) -> Result<()> {
+        if self.depth > 0 || self.scopes.len() > 1 {
+            return Err(VxsError::at(ErrorKind::Syntax, "`use` n'est autorisé qu'au niveau principal du script", span));
+        }
+        let base = self.script_dir.clone().unwrap_or_else(|| self.cwd.clone());
+        let p = permissions::expand(path, &base, &self.home);
+        if p.extension().is_none_or(|e| e != "vxs") {
+            return Err(VxsError::at(ErrorKind::Syntax, format!("un module doit être un fichier .vxs : {path}"), span));
+        }
+        let key = permissions::resolve(&p);
+        if self.loaded.contains(&key) {
+            return Ok(());
+        }
+        if self.loading.contains(&key) {
+            return Err(VxsError::at(ErrorKind::Syntax, format!("import circulaire : {path} s'importe lui-même (directement ou non)"), span));
+        }
+        let bytes = std::fs::read(&p).map_err(|e| VxsError::at(ErrorKind::Io, format!("module {} : {e}", p.display()), span))?;
+        if let Some(check) = &self.module_check {
+            check(&p, &bytes).map_err(|e| e.with_span(span))?;
+        }
+        let src = String::from_utf8_lossy(&bytes).into_owned();
+        let shown = p.display().to_string();
+        let in_module = |e: VxsError| VxsError { message: format!("dans le module :\n{}", e.render(&src, &shown)), span: Some(span), ..e };
+        let (needs, body) = permissions::extract_needs(&src);
+        if let Some((_, nspan)) = needs {
+            return Err(in_module(VxsError::at(ErrorKind::Syntax, "un module ne déclare pas de needs : c'est le script principal qui le fait", nspan)));
+        }
+        let program = parser::parse(&body).map_err(in_module)?;
+        self.loading.push(key.clone());
+        let saved_dir = std::mem::replace(&mut self.script_dir, p.parent().map(Path::to_path_buf));
+        let r = (|| -> Result<()> {
+            for st in &program.stmts {
+                match st {
+                    Stmt::Def(f) => {
+                        if let Some(other) = self.fn_origin.get(&f.name).filter(|o| **o != key).cloned() {
+                            return Err(in_module(VxsError::at(
+                                ErrorKind::Name,
+                                format!("la fonction `{}` est déjà définie dans {}", f.name, other.display()),
+                                f.span,
+                            )));
+                        }
+                        if self.functions.contains_key(&f.name) && !self.fn_origin.contains_key(&f.name) {
+                            return Err(in_module(VxsError::at(ErrorKind::Name, format!("la fonction `{}` est déjà définie dans le script", f.name), f.span)));
+                        }
+                        self.functions.insert(f.name.clone(), f.clone());
+                        self.fn_origin.insert(f.name.clone(), key.clone());
+                    }
+                    Stmt::Use { path, span: s } => self.use_module(path, *s).map_err(|e| if e.message.starts_with("dans le module") { e } else { in_module(e) })?,
+                    other => {
+                        let sp = stmt_span(other);
+                        return Err(in_module(VxsError { kind: ErrorKind::Syntax, message: "un module ne contient que des `def` et des `use`".into(), span: sp, payload: None }));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.script_dir = saved_dir;
+        self.loading.pop();
+        r?;
+        self.loaded.insert(key);
+        Ok(())
     }
 
     /// `$env` ne montre que les variables autorisées par la politique.
@@ -235,8 +447,12 @@ impl Interpreter {
                 if self.depth > 0 || self.scopes.len() > 1 {
                     return Err(VxsError::at(ErrorKind::Syntax, "`def` n'est autorisé qu'au niveau principal du script", f.span));
                 }
+                if let Some(m) = self.fn_origin.get(&f.name) {
+                    return Err(VxsError::at(ErrorKind::Name, format!("la fonction `{}` est déjà définie dans {}", f.name, m.display()), f.span));
+                }
                 self.functions.insert(f.name.clone(), f.clone());
             }
+            Stmt::Use { path, span } => self.use_module(path, *span)?,
             Stmt::Return { value, span } => {
                 let v = match value {
                     Some(p) => self.pipeline(p, true)?,
@@ -373,24 +589,53 @@ impl Interpreter {
             return Err(VxsError::at(ErrorKind::Command, format!("récursion trop profonde (> {MAX_DEPTH} appels)"), span));
         }
         let mut scope = HashMap::new();
-        let mut vals = Vec::new();
-        for a in args {
+        let mut pos: Vec<(Value, Span)> = Vec::new();
+        let mut named: HashMap<String, (Value, Span)> = HashMap::new();
+        let mut it = args.into_iter();
+        while let Some(a) = it.next() {
             match a {
-                BArg::Val(v, s) => vals.push((v, s)),
+                BArg::Val(v, s) => pos.push((v, s)),
                 BArg::Flag(name, s) => {
-                    return Err(VxsError::at(ErrorKind::Syntax, format!("`{}` n'accepte pas d'option (--{name})", f.name), s))
+                    let Some(p) = f.params.iter().find(|p| p.flag && p.name == name.replace('-', "_")) else {
+                        let opts: Vec<String> = f.params.iter().filter(|p| p.flag).map(|p| format!("--{}", p.name)).collect();
+                        let known = if opts.is_empty() { "aucune".to_string() } else { opts.join(", ") };
+                        return Err(VxsError::at(ErrorKind::Syntax, format!("`{}` ne connaît pas l'option --{name} (options : {known})", f.name), s));
+                    };
+                    if p.is_switch() {
+                        named.insert(p.name.clone(), (Value::Bool(true), s));
+                    } else {
+                        match it.next() {
+                            Some(BArg::Val(v, vs)) => {
+                                named.insert(p.name.clone(), (v, vs));
+                            }
+                            _ => return Err(VxsError::at(ErrorKind::Syntax, format!("--{name} attend une valeur"), s)),
+                        }
+                    }
                 }
             }
         }
-        if vals.len() != f.params.len() {
+        let positional: Vec<&Param> = f.params.iter().filter(|p| !p.flag).collect();
+        let required = positional.iter().filter(|p| p.required()).count();
+        if pos.len() < required || pos.len() > positional.len() {
+            let expected = if required == positional.len() { format!("{required}") } else { format!("de {required} à {}", positional.len()) };
             return Err(VxsError::at(
                 ErrorKind::Syntax,
-                format!("`{}` attend {} argument(s), reçu {}", f.name, f.params.len(), vals.len()),
+                format!("`{}` attend {expected} argument(s), reçu {}", f.name, pos.len()),
                 span,
             ));
         }
-        for (p, (v, s)) in f.params.iter().zip(vals) {
-            let v = coerce(p, v).map_err(|e| e.with_span(s))?;
+        let mut pos = pos.into_iter();
+        for p in &f.params {
+            let given = if p.flag { named.remove(&p.name) } else { pos.next() };
+            let v = match (given, &p.default) {
+                (Some((v, s)), _) => coerce(p, v).map_err(|e| e.with_span(s))?,
+                (None, Some(d)) => {
+                    let v = self.expr(d, None)?;
+                    coerce(p, v).map_err(|e| e.with_span(d.span))?
+                }
+                (None, None) if p.is_switch() => Value::Bool(false),
+                (None, None) => Value::Nothing,
+            };
             scope.insert(p.name.clone(), Var { value: v, mutable: false });
         }
         scope.insert("in".into(), Var { value: input, mutable: false });
@@ -720,6 +965,16 @@ fn error_record(e: &VxsError) -> Value {
 
 /// Vérifie le type d'un paramètre ; une chaîne est acceptée là où un chemin
 /// est attendu.
+/// Position d'une instruction (pour les messages d'erreur).
+fn stmt_span(s: &Stmt) -> Option<Span> {
+    Some(match s {
+        Stmt::Let { span, .. } | Stmt::Assign { span, .. } | Stmt::If { span, .. } | Stmt::For { span, .. } => *span,
+        Stmt::Try { span, .. } | Stmt::Return { span, .. } | Stmt::Use { span, .. } => *span,
+        Stmt::Def(f) => f.span,
+        Stmt::Pipeline(p) => p.span,
+    })
+}
+
 fn coerce(p: &Param, v: Value) -> Result<Value> {
     let Some(ty) = p.ty.as_deref() else { return Ok(v) };
     if ty == "any" || ty == v.type_name() {

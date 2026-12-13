@@ -113,11 +113,34 @@ fn path_effects(cmd: &str, index: usize) -> Option<bool /* écriture ? */> {
     }
 }
 
+/// Signature d'une fonction : nombre d'arguments et options.
+#[derive(Debug, Clone, PartialEq)]
+struct Sig {
+    min: usize,
+    max: usize,
+    /// (nom, attend une valeur ?)
+    options: Vec<(String, bool)>,
+}
+
+impl Sig {
+    fn of(f: &FnDef) -> Sig {
+        let pos: Vec<&Param> = f.params.iter().filter(|p| !p.flag).collect();
+        Sig {
+            min: pos.iter().filter(|p| p.required()).count(),
+            max: pos.len(),
+            options: f.params.iter().filter(|p| p.flag).map(|p| (p.name.clone(), !p.is_switch())).collect(),
+        }
+    }
+}
+
 struct Checker<'a> {
     report: Report,
     scopes: Vec<HashMap<String, bool /* mutable */>>,
-    functions: HashMap<String, usize /* nb de paramètres */>,
-    later_functions: HashMap<String, usize>,
+    functions: HashMap<String, Sig>,
+    later_functions: HashMap<String, Sig>,
+    /// Dossier où chercher les modules, et modules déjà lus.
+    base: std::path::PathBuf,
+    modules: BTreeSet<std::path::PathBuf>,
     in_def: bool,
     policy: Option<Policy>,
     cwd: &'a Path,
@@ -193,7 +216,12 @@ impl Checker<'_> {
                 if !top {
                     self.diag(Severity::Error, "`def` n'est autorisé qu'au niveau principal du script", f.span);
                 }
-                self.functions.insert(f.name.clone(), f.params.len());
+                self.functions.insert(f.name.clone(), Sig::of(f));
+                for p in &f.params {
+                    if let Some(d) = &p.default {
+                        self.expr(d);
+                    }
+                }
                 let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
                 let was = std::mem::replace(&mut self.in_def, true);
                 let mut vars: Vec<(&str, bool)> = f.params.iter().map(|p| (p.name.as_str(), false)).collect();
@@ -210,7 +238,47 @@ impl Checker<'_> {
                     self.pipeline(p);
                 }
             }
+            Stmt::Use { path, span } => {
+                if !top {
+                    self.diag(Severity::Error, "`use` n'est autorisé qu'au niveau principal du script", *span);
+                }
+                let base = self.base.clone();
+                self.load_module(path, &base, *span);
+            }
             Stmt::Pipeline(p) => self.pipeline(p),
+        }
+    }
+
+    /// Lit un module pour connaître ses fonctions (sans l'exécuter).
+    fn load_module(&mut self, path: &str, base: &Path, span: Span) {
+        let p = permissions::expand(path, base, self.home);
+        if p.extension().is_none_or(|e| e != "vxs") {
+            return self.diag(Severity::Error, format!("un module doit être un fichier .vxs : {path}"), span);
+        }
+        if !self.modules.insert(permissions::resolve(&p)) {
+            return;
+        }
+        let src = match std::fs::read_to_string(&p) {
+            Ok(s) => s,
+            Err(e) => return self.diag(Severity::Error, format!("module introuvable {} : {e}", p.display()), span),
+        };
+        let (needs, body) = permissions::extract_needs(&src);
+        if needs.is_some() {
+            self.diag(Severity::Error, format!("{} : un module ne déclare pas de needs", p.display()), span);
+        }
+        let program = match parser::parse(&body) {
+            Ok(pr) => pr,
+            Err(e) => return self.diag(Severity::Error, format!("erreur dans le module {} : {}", p.display(), e.render(&src, path).lines().next().unwrap_or("")), span),
+        };
+        let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+        for st in &program.stmts {
+            match st {
+                Stmt::Def(f) => {
+                    self.functions.insert(f.name.clone(), Sig::of(f));
+                }
+                Stmt::Use { path, .. } => self.load_module(path, &dir, span),
+                _ => self.diag(Severity::Error, format!("{} : un module ne contient que des `def` et des `use`", p.display()), span),
+            }
         }
     }
 
@@ -244,9 +312,22 @@ impl Checker<'_> {
             }
         }
         if !c.external {
-            if let Some(n) = self.functions.get(&c.name).copied() {
-                if n != positional {
-                    self.diag(Severity::Error, format!("`{}` attend {n} argument(s), reçu {positional}", c.name), c.span);
+            if let Some(sig) = self.functions.get(&c.name).cloned() {
+                let mut count = 0;
+                let mut skip = false;
+                for a in &c.args {
+                    match a {
+                        Arg::Flag { name, span } => match sig.options.iter().find(|(o, _)| *o == name.replace('-', "_")) {
+                            Some((_, takes)) => skip = *takes,
+                            None => self.diag(Severity::Error, format!("`{}` ne connaît pas l'option --{name}", c.name), *span),
+                        },
+                        Arg::Positional(_) if skip => skip = false,
+                        Arg::Positional(_) => count += 1,
+                    }
+                }
+                if count < sig.min || count > sig.max {
+                    let expected = if sig.min == sig.max { format!("{}", sig.min) } else { format!("de {} à {}", sig.min, sig.max) };
+                    self.diag(Severity::Error, format!("`{}` attend {expected} argument(s), reçu {count}", c.name), c.span);
                 }
                 return;
             }
@@ -321,6 +402,12 @@ impl Checker<'_> {
 
 /// Analyse un source. `resolve` indique si une commande existe.
 pub fn check(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> CommandKind) -> Report {
+    check_in(src, cwd, home, resolve, cwd)
+}
+
+/// Comme [`check`], les `use ./x.vxs` étant cherchés dans `base`
+/// (le dossier du script).
+pub fn check_in(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> CommandKind, base: &Path) -> Report {
     let mut report = Report::default();
     let (needs, body) = permissions::extract_needs(src);
     let mut policy = None;
@@ -340,13 +427,15 @@ pub fn check(src: &str, cwd: &Path, home: &Path, resolve: &dyn Fn(&str) -> Comma
     let later_functions = program
         .stmts
         .iter()
-        .filter_map(|s| if let Stmt::Def(f) = s { Some((f.name.clone(), f.params.len())) } else { None })
+        .filter_map(|s| if let Stmt::Def(f) = s { Some((f.name.clone(), Sig::of(f))) } else { None })
         .collect();
     let mut c = Checker {
         report,
         scopes: vec![HashMap::new()],
         functions: HashMap::new(),
         later_functions,
+        base: base.to_path_buf(),
+        modules: BTreeSet::new(),
         in_def: false,
         policy,
         cwd,

@@ -128,6 +128,12 @@ fn main() -> ExitCode {
                     eprintln!("{e}");
                     return ExitCode::FAILURE;
                 }
+                // les modules importés passent la même vérification de confiance
+                if let Ok(store) = Store::open_default() {
+                    it.module_check = Some(Box::new(move |p: &Path, b: &[u8]| store.verify(p, b, require_trust)));
+                }
+                it.script_dir = Some(std::env::current_dir().unwrap_or_default().join(Path::new(&f).parent().unwrap_or(Path::new(""))));
+                it.script_name = Some(f.clone());
                 (String::from_utf8_lossy(&bytes).into_owned(), f, Mode::Script)
             }
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
@@ -158,7 +164,8 @@ fn cmd_check(args: &[String]) -> ExitCode {
             Ok(s) => s,
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         };
-        let report = vxs::check::check(&src, &cwd, &home, &default_resolver);
+        let base = Path::new(f).parent().filter(|d| !d.as_os_str().is_empty()).map_or(cwd.clone(), |d| cwd.join(d));
+        let report = vxs::check::check_in(&src, &cwd, &home, &default_resolver, &base);
         errors |= report.has_errors();
         if json {
             println!("{}", report.to_json(&src));

@@ -73,5 +73,21 @@
     "body": [
       "-> where .${1:size} > ${2:1mb}"
     ]
+  },
+  "main": {
+    "prefix": "main",
+    "body": [
+      "# ${1:Ce que fait le script.}",
+      "def main(${2:dossier: path = .}, --${3:force}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Point d'entrée avec arguments et --help"
+  },
+  "use": {
+    "prefix": "use",
+    "body": [
+      "use ./${1:outils}.vxs"
+    ]
   }
 }

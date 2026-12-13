@@ -1,0 +1,14 @@
+# Module : petites fonctions de texte.
+
+# Encadre un titre :  == Titre ==
+def titre(texte: string) {
+    "== $texte =="
+}
+
+# Met la première lettre en majuscule.
+def capitaliser(mot: string) {
+    let lettres = ($mot -> split "")
+    let premiere = ($lettres -> first -> upper)
+    let reste = ($lettres -> skip 1 -> join "")
+    "$premiere$reste"
+}

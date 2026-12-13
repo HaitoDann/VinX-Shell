@@ -22,6 +22,8 @@ pub enum Stmt {
     /// `def nom(a, b: int) { … }`
     Def(std::rc::Rc<FnDef>),
     Return { value: Option<Pipeline>, span: Span },
+    /// `use ./outils.vxs` : charge les fonctions d'un autre fichier.
+    Use { path: String, span: Span },
     Pipeline(Pipeline),
 }
 
@@ -30,12 +32,28 @@ pub struct Param {
     pub name: String,
     /// Type attendu (`int`, `string`, `path`…) ; `None` = tout type.
     pub ty: Option<String>,
+    /// `--nom` : option nommée. Sans type, c'est un interrupteur (bool).
+    pub flag: bool,
+    /// `= valeur` : valeur par défaut (le paramètre devient facultatif).
+    pub default: Option<Expr>,
+}
+
+impl Param {
+    /// Interrupteur `--force` (sans valeur).
+    pub fn is_switch(&self) -> bool {
+        self.flag && self.ty.as_deref().is_none_or(|t| t == "bool") && self.default.is_none()
+    }
+    pub fn required(&self) -> bool {
+        !self.flag && self.default.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDef {
     pub name: String,
     pub params: Vec<Param>,
+    /// Commentaires `#` placés juste au-dessus du `def` (aide de `--help`).
+    pub doc: Option<String>,
     pub body: Block,
     pub span: Span,
 }

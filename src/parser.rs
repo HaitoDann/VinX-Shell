@@ -14,12 +14,12 @@ use crate::lexer::{lex, StrPart, Token, TokenKind};
 const FIELD_COMMANDS: &[&str] = &["sort", "select", "sum", "avg", "min", "max", "uniq", "group-by"];
 
 const KEYWORDS: &[&str] = &[
-    "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try", "catch", "def", "return",
+    "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try", "catch", "def", "return", "use",
 ];
 
 pub fn parse(src: &str) -> Result<Program> {
     let tokens = lex(src)?;
-    let mut p = Parser { tokens, pos: 0, in_where: false };
+    let mut p = Parser { tokens, pos: 0, in_where: false, src: src.to_string() };
     p.program()
 }
 
@@ -112,6 +112,23 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     in_where: bool,
+    /// Source, pour retrouver les commentaires de documentation.
+    src: String,
+}
+
+/// Lignes `#` placées juste au-dessus de la position `at`.
+fn doc_above(src: &str, at: usize) -> Option<String> {
+    let before = &src[..src[..at].rfind('\n').map_or(0, |i| i + 1)];
+    let mut lines: Vec<&str> = Vec::new();
+    for l in before.lines().rev() {
+        match l.trim().strip_prefix('#') {
+            Some(c) => lines.push(c.strip_prefix(' ').unwrap_or(c)),
+            None => break,
+        }
+    }
+    lines.reverse();
+    let doc = lines.join("\n").trim().to_string();
+    (!doc.is_empty()).then_some(doc)
 }
 
 impl Parser {
@@ -282,6 +299,10 @@ impl Parser {
                     return self.err(format!("paramètre attendu, trouvé {}", self.describe()));
                 };
                 self.next();
+                let (flag, w) = match w.strip_prefix("--") {
+                    Some(rest) => (true, rest.to_string()),
+                    None => (false, w.clone()),
+                };
                 let (pname, ty) = match w.split_once(':') {
                     Some((n, "")) => (n.to_string(), Some(self.ident("type du paramètre")?.0)),
                     Some((n, t)) => (n.to_string(), Some(t.to_string())),
@@ -299,7 +320,20 @@ impl Parser {
                 if params.iter().any(|p| p.name == pname) {
                     return Err(VxsError::at(ErrorKind::Syntax, format!("paramètre `{pname}` en double"), tok.span));
                 }
-                params.push(Param { name: pname, ty });
+                let default = if self.is_word("=") {
+                    self.next();
+                    Some(self.postfix_atom()?)
+                } else {
+                    None
+                };
+                if !flag && default.is_none() && params.iter().any(|p: &Param| !p.flag && p.default.is_some()) {
+                    return Err(VxsError::at(
+                        ErrorKind::Syntax,
+                        format!("`{pname}` est obligatoire mais vient après un paramètre facultatif"),
+                        tok.span,
+                    ));
+                }
+                params.push(Param { name: pname, ty, flag, default });
                 self.skip_newlines();
                 match self.kind() {
                     TokenKind::Comma => {
@@ -312,7 +346,21 @@ impl Parser {
             self.next();
             let body = self.block()?;
             let end = self.prev_end();
-            return Ok(Stmt::Def(std::rc::Rc::new(FnDef { name, params, body, span: start.to(Span::new(end, end)) })));
+            let doc = doc_above(&self.src, start.start);
+            return Ok(Stmt::Def(std::rc::Rc::new(FnDef { name, params, doc, body, span: start.to(Span::new(end, end)) })));
+        }
+        if self.is_word("use") {
+            self.next();
+            let tok = self.next();
+            let path = match &tok.kind {
+                TokenKind::Word(w) => w.clone(),
+                TokenKind::Str(parts) => match parts.as_slice() {
+                    [StrPart::Lit(s)] => s.clone(),
+                    _ => return Err(VxsError::at(ErrorKind::Syntax, "le chemin d'un `use` ne peut pas contenir de variable", tok.span)),
+                },
+                _ => return Err(VxsError::at(ErrorKind::Syntax, "chemin attendu après `use`, ex. use ./outils.vxs", tok.span)),
+            };
+            return Ok(Stmt::Use { path, span: start.to(tok.span) });
         }
         if self.is_word("return") {
             self.next();
