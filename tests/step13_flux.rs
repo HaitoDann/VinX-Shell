@@ -1,9 +1,7 @@
 //! Chantier 1 : pipelines en flux (éléments produits et consommés un par un).
 
 mod common;
-#[cfg(unix)]
-use common::exec;
-use common::{fail, run, run_at};
+use common::{exec, fail, run, run_at};
 use vxs::{ErrorKind, Mode};
 
 #[test]
