@@ -111,7 +111,8 @@ fn recursive_ls_has_the_same_order_as_a_sorted_list() {
     for p in ["a/x", "a-b", "a.c", "b"] {
         std::fs::create_dir_all(d.path().join(p)).unwrap();
     }
-    for f in ["a/x/f", "a-b/g", "a0", "A", ".h"] {
+    // (Windows ne distingue pas `A` de `a` : on prend `Bz`)
+    for f in ["a/x/f", "a-b/g", "a0", "Bz", ".h"] {
         std::fs::write(d.path().join(f), "x").unwrap();
     }
     let out = run_at(
@@ -124,7 +125,7 @@ fn recursive_ls_has_the_same_order_as_a_sorted_list() {
         d.path(),
     )
     .unwrap();
-    assert_eq!(out, "true\nA a a-b a-b/g a.c a/x a/x/f a0 b\n10\nA\n");
+    assert_eq!(out, "true\nBz a a-b a-b/g a.c a/x a/x/f a0 b\n10\nBz\n");
 }
 
 #[cfg(unix)]
