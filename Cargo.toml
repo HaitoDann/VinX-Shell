@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "VXS (VinX Shell) : un shell sécurisé à valeurs typées"
 license = "MIT OR Apache-2.0"
+authors = ["VinX OS"]
+homepage = "https://github.com/HaitoDann/VinX-Shell"
+readme = "README.md"
 
 [[bin]]
 name = "vxs"
@@ -34,3 +37,30 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Paquet Debian/Ubuntu pour VinX OS : `cargo deb --target x86_64-unknown-linux-musl`
+[package.metadata.deb]
+name = "vxs"
+maintainer = "VinX OS"
+section = "shells"
+priority = "optional"
+depends = "debianutils"
+extended-description = """\
+VXS est le shell de VinX OS : valeurs typées, erreurs qui arrêtent le script,
+permissions déclarées par script (needs), --dry-run natif et journal d'audit.
+Installé comme shell optionnel : utilisez `chsh -s /usr/bin/vxs` pour l'adopter."""
+maintainer-scripts = "packaging/debian/"
+conf-files = ["/etc/vxs/config.vxs"]
+assets = [
+    ["target/release/vxs", "usr/bin/", "755"],
+    ["packaging/etc/vxs/config.vxs", "etc/vxs/", "644"],
+    ["packaging/vxs.1.gz", "usr/share/man/man1/", "644"],
+    ["README.md", "usr/share/doc/vxs/", "644"],
+    ["SECURITE.md", "usr/share/doc/vxs/", "644"],
+    ["examples/*.vxs", "usr/share/doc/vxs/examples/", "644"],
+    ["examples/lib/*.vxs", "usr/share/doc/vxs/examples/lib/", "644"],
+    ["editors/vscode/syntaxes/vxs.tmLanguage.json", "usr/share/vxs/", "644"],
+]
+
+[profile.release]
+strip = true

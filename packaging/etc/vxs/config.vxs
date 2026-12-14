@@ -1,0 +1,15 @@
+# Configuration de VXS commune à tous les utilisateurs de VinX OS.
+# Chargée au démarrage du shell interactif, avant ~/.config/vxs/config.vxs.
+#
+# Par défaut, l'invite VinX affiche :
+#     utilisateur@machine dossier (branche git) ✗code durée ❯
+#
+# Pour la changer, définissez une fonction prompt(), ici ou dans votre
+# propre ~/.config/vxs/config.vxs. Exemple :
+#
+#     def prompt() {
+#         let p = (prompt-info)
+#         "[$p.user] $p.dir > "
+#     }
+#
+# prompt-info donne : user, host, dir, git, status, duration, root.

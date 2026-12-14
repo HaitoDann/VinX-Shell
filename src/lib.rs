@@ -20,6 +20,7 @@ pub mod lexer;
 pub mod parser;
 pub mod permissions;
 pub mod platform;
+pub mod prompt;
 pub mod sandbox;
 pub mod stdlib;
 pub mod trust;

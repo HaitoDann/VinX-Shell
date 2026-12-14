@@ -106,6 +106,9 @@ pub struct Interpreter {
     loading: Vec<PathBuf>,
     /// Fichier d'où vient chaque fonction importée.
     fn_origin: HashMap<String, PathBuf>,
+    /// Résultat de la dernière commande du REPL (0 = réussie) et sa durée.
+    pub last_status: i64,
+    pub last_duration_ms: i64,
     /// Arrêt demandé aux autres tâches quand une tâche parallèle échoue.
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Nombre de portées copiées dans une tâche parallèle (non modifiables).
@@ -154,6 +157,8 @@ impl Interpreter {
             loading: Vec::new(),
             fn_origin: HashMap::new(),
             cancel: None,
+            last_status: 0,
+            last_duration_ms: 0,
             frozen_scopes: 0,
             input: Box::new(std::io::BufReader::new(std::io::stdin())),
             interactive_input: true,
@@ -1593,7 +1598,15 @@ impl Interpreter {
                 Literal::Size(s) => Value::Size(*s),
                 Literal::Duration(ms) => Value::Duration(*ms),
                 Literal::String(s) => Value::String(s.clone()),
-                Literal::Path(p) => Value::Path(self.path_from(p)),
+                Literal::Path(p) => {
+                    let mut path = self.path_from(p);
+                    // la barre finale compte pour certains programmes
+                    // (`rsync docs/` copie le contenu, `rsync docs` le dossier)
+                    if p.len() > 1 && p.ends_with(['/', '\\']) {
+                        path.push("");
+                    }
+                    Value::Path(path)
+                }
             },
             ExprKind::Interp(parts) => {
                 let mut s = String::new();

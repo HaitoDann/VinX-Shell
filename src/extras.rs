@@ -17,11 +17,20 @@ use crate::value::Value;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const NAMES: &[&str] = &["http", "sqlite", "archive", "input", "confirm", "choose"];
+pub const NAMES: &[&str] = &[
+    "prompt-info",
+    "http",
+    "sqlite",
+    "archive",
+    "input",
+    "confirm",
+    "choose",
+];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
     Some(match name {
         "http" => http,
+        "prompt-info" => prompt_info,
         "sqlite" => sqlite,
         "archive" => archive,
         "input" => input,
@@ -883,6 +892,14 @@ fn choose(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> 
         it.emit("numéro invalide")?;
     }
     Err(VxsError::new(ErrorKind::User, "pas de choix valide"))
+}
+
+/// `prompt-info` : {user, host, dir, git, status, duration, root}, pour
+/// écrire sa propre fonction `prompt()`.
+fn prompt_info(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("prompt-info", args, &[])?;
+    max_args("prompt-info", &vals, 0)?;
+    Ok(crate::prompt::info(it).to_value())
 }
 
 #[cfg(test)]

@@ -70,3 +70,27 @@ jobs:
         with:
           name: vxs-vscode
           path: editors/vscode/vxs-vscode.vsix
+
+  deb:
+    name: Paquet Debian/Ubuntu (.deb)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo install cargo-deb --locked
+      - run: cargo deb --target x86_64-unknown-linux-musl -o target/vxs_amd64.deb
+      # le paquet s'installe, déclare le shell, et se désinstalle proprement
+      - run: |
+          sudo dpkg -i target/vxs_amd64.deb
+          grep -qx /usr/bin/vxs /etc/shells
+          vxs -c 'print (range 1 10 -> sum)' | grep -qx 55
+          sudo dpkg -P vxs
+          ! grep -qx /usr/bin/vxs /etc/shells
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vxs-deb
+          path: target/vxs_amd64.deb

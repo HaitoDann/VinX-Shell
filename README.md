@@ -327,6 +327,17 @@ editors/vscode/   extension VS Code
 - L'interpolation n'accepte que des variables.
 - `http` n'utilise pas `NO_PROXY`.
 
+## VinX OS (Debian / Ubuntu)
+
+VXS est livré en paquet `.deb` (artefact `vxs-deb` de la CI) comme **shell optionnel** :
+
+```bash
+sudo dpkg -i vxs_amd64.deb
+chsh -s /usr/bin/vxs        # l'adopter ; chsh -s /bin/bash pour revenir
+```
+
+L'invite VinX affiche `utilisateur@machine dossier (branche) ✗code durée ❯`. Elle se personnalise avec une fonction `prompt()` et `prompt-info`. Détails, comportement comme shell de connexion et limites : [VINX_OS.md](VINX_OS.md).
+
 ## Windows
 
 VXS fonctionne sous Windows 10 et 11, avec les différences suivantes :

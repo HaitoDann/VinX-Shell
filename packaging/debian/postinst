@@ -1,0 +1,8 @@
+#!/bin/sh
+# VXS est un shell optionnel : on le déclare dans /etc/shells pour que
+# `chsh -s /usr/bin/vxs` l'accepte. Le shell des utilisateurs n'est pas changé.
+set -e
+if [ "$1" = "configure" ] && command -v add-shell >/dev/null 2>&1; then
+    add-shell /usr/bin/vxs
+fi
+#DEBHELPER#

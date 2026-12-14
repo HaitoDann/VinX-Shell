@@ -1,0 +1,62 @@
+.TH VXS 1 "2026" "VinX OS" "Commandes utilisateur"
+.SH NOM
+vxs \- VinX Shell, shell sécurisé à valeurs typées
+.SH SYNOPSIS
+.B vxs
+.br
+.B vxs
+[\fB\-\-dry\-run\fR] [\fB\-\-require\-trust\fR] \fIscript.vxs\fR [\fIargs\fR...]
+.br
+.B vxs \-c
+\fIcode\fR
+.br
+.B vxs check
+\fIscript.vxs\fR
+.br
+.B vxs ide
+[\fIscript.vxs\fR]
+.SH DESCRIPTION
+VXS est le shell de VinX OS. Les valeurs sont typées (taille, date, durée,
+chemin, tables), toute erreur arrête le script sauf si elle est gérée, et
+chaque script peut déclarer ses permissions dans un bloc \fBneeds\fR.
+Les actions qui modifient le système sont journalisées, et \fB\-\-dry\-run\fR
+les affiche sans les faire.
+.PP
+Dans le shell, tapez \fBhelp\fR pour l'aide complète en français.
+.SH OPTIONS
+.TP
+.B \-\-dry\-run
+Affiche les actions qui modifient le système sans les faire.
+.TP
+.B \-\-require\-trust
+Refuse les scripts qui n'ont pas été validés par \fBvxs trust\fR.
+.TP
+.B \-l, \-\-login
+Shell de connexion (accepté pour \fBchsh\fR et \fBsu \-l\fR).
+.TP
+.B \-c \fIcode\fR
+Exécute le code donné.
+.SH FICHIERS
+.TP
+.I /etc/vxs/config.vxs
+Configuration commune, chargée au démarrage du shell interactif.
+.TP
+.I ~/.config/vxs/config.vxs
+Configuration personnelle (fonction \fBprompt()\fR, fonctions, variables).
+.TP
+.I ~/.local/state/vxs/audit.log
+Journal d'audit des actions qui modifient le système.
+.SH EXEMPLES
+.nf
+ls ~ \-> sort .size \-\-desc \-> first 5
+open ventes.csv \-> group\-by .ville \-> each { .group }
+vxs \-\-dry\-run nettoyage.vxs
+.fi
+.SH "CHANGER DE SHELL"
+.nf
+chsh \-s /usr/bin/vxs     # utiliser VXS
+chsh \-s /bin/bash        # revenir à bash
+.fi
+.SH VOIR AUSSI
+.BR bash (1),
+.BR chsh (1)

@@ -32,6 +32,7 @@ usage :
 options :
   --dry-run        affiche les actions qui modifient le système sans les faire
   --require-trust  refuse les scripts jamais validés (ou VXS_REQUIRE_TRUST=1)
+  -l, --login      shell de connexion (accepté pour chsh et su -l)
   -h, --help       affiche cette aide
   -V, --version
 
@@ -39,8 +40,9 @@ fichiers :
   journal d'audit   $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log
                     (Windows : %LOCALAPPDATA%\\vxs\\audit.log)
   configuration     ~/.config/vxs/config.vxs (Windows : %APPDATA%\\vxs\\config.vxs),
-                    chargé au démarrage du REPL ; une fonction `prompt()` y
-                    personnalise l'invite.
+                    chargé au démarrage du REPL après /etc/vxs/config.vxs ;
+                    une fonction `prompt()` y personnalise l'invite
+                    (voir `help prompt-info`).
 
 Dans le REPL, tapez `help` pour l'aide en français.";
 
@@ -103,6 +105,8 @@ fn real_main() -> ExitCode {
         match a.as_str() {
             "--dry-run" => dry_run = true,
             "--require-trust" => require_trust = true,
+            // shell de connexion (`chsh`, `su -l`) : même comportement
+            "-l" | "--login" | "-i" => {}
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
@@ -420,13 +424,7 @@ fn prompt(it: &mut Interpreter) -> String {
             Err(e) => eprintln!("vxs : prompt() : {e}"),
         }
     }
-    let cwd = it.cwd();
-    let shown = match cwd.strip_prefix(&it.home) {
-        Ok(rel) if rel.as_os_str().is_empty() => "~".to_string(),
-        Ok(rel) => format!("~/{}", rel.display()),
-        Err(_) => cwd.display().to_string(),
-    };
-    format!("vxs {shown}> ")
+    vxs::prompt::info(it).render(vxs::prompt::color_enabled())
 }
 
 fn repl(mut it: Interpreter) -> ExitCode {
@@ -446,7 +444,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
     if let Some(h) = &hist {
         let _ = rl.load_history(h);
     }
-    if let Some(cfg) = vxs::platform::config_dir().map(|d| d.join("config.vxs")) {
+    // configuration du système (/etc/vxs/config.vxs), puis celle de l'utilisateur
+    let system = cfg!(unix).then(|| PathBuf::from("/etc/vxs/config.vxs"));
+    let user = vxs::platform::config_dir().map(|d| d.join("config.vxs"));
+    for cfg in [system, user].into_iter().flatten() {
         if let Ok(src) = std::fs::read_to_string(&cfg) {
             if let Err(e) = it.run_source(&src, Mode::Interactive) {
                 eprintln!("{}", e.render(&src, &cfg.display().to_string()));
@@ -472,7 +473,15 @@ fn repl(mut it: Interpreter) -> ExitCode {
                     break;
                 }
                 vxs::interpreter::INTERRUPTED.store(false, std::sync::atomic::Ordering::SeqCst);
-                match it.run_source(&line, Mode::Interactive) {
+                let started = std::time::Instant::now();
+                let r = it.run_source(&line, Mode::Interactive);
+                it.last_duration_ms = started.elapsed().as_millis() as i64;
+                it.last_status = match &r {
+                    Ok(()) => 0,
+                    Err(e) if e.kind == ErrorKind::Interrupted => 130,
+                    Err(_) => 1,
+                };
+                match r {
                     Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => break,
                     Err(e) if e.kind == ErrorKind::Interrupted => eprintln!("^C interrompu"),
                     Err(e) => eprintln!("{}", e.render(&line, "<repl>")),
