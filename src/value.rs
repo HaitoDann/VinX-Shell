@@ -23,6 +23,82 @@ pub enum Value {
     List(Vec<Value>),
     /// Champs ordonnés.
     Record(Vec<(String, Value)>),
+    /// Texte confidentiel : jamais affiché ni journalisé (`******`).
+    Secret(Secret),
+}
+
+/// Valeur d'un secret. Son texte n'est lisible que par [`Secret::expose`]
+/// (programmes externes, `http`, `reveal`) ; partout ailleurs il est masqué.
+#[derive(Clone, PartialEq)]
+pub struct Secret(std::sync::Arc<String>);
+
+impl Secret {
+    pub fn new(s: String) -> Secret {
+        register_secret(&s);
+        Secret(std::sync::Arc::new(s))
+    }
+    /// Secret construit avec un autre (`"Bearer $jeton"`) : déjà masqué par
+    /// sa partie secrète, il n'est pas enregistré une seconde fois.
+    pub fn derived(s: String) -> Secret {
+        Secret(std::sync::Arc::new(s))
+    }
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+    /// Affichage : seules les parties secrètes sont masquées ; si aucune ne
+    /// l'est (secret très court), tout est masqué.
+    pub fn shown(&self) -> String {
+        match mask(&self.0) {
+            std::borrow::Cow::Owned(m) => m,
+            std::borrow::Cow::Borrowed(_) => MASK.to_string(),
+        }
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Secret(******)")
+    }
+}
+
+/// Texte affiché à la place d'un secret.
+pub const MASK: &str = "******";
+
+static SECRETS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static ANY_SECRET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Retient un secret pour le masquer dans toute sortie (affichage, erreurs,
+/// journal d'audit). Les secrets de moins de 3 caractères ne sont pas
+/// masqués dans le texte (trop de faux positifs), mais restent des secrets.
+pub fn register_secret(s: &str) {
+    if s.chars().count() < 3 {
+        return;
+    }
+    let mut v = SECRETS.lock().unwrap_or_else(|e| e.into_inner());
+    if !v.iter().any(|x| x == s) {
+        v.push(s.to_string());
+        // les plus longs d'abord : un secret qui en contient un autre
+        v.sort_by_key(|x| std::cmp::Reverse(x.len()));
+    }
+    ANY_SECRET.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Remplace dans `text` tout secret connu par `******`.
+pub fn mask(text: &str) -> std::borrow::Cow<'_, str> {
+    if !ANY_SECRET.load(std::sync::atomic::Ordering::Relaxed) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let v = SECRETS.lock().unwrap_or_else(|e| e.into_inner());
+    if !v.iter().any(|s| text.contains(s.as_str())) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = text.to_string();
+    for s in v.iter() {
+        if out.contains(s.as_str()) {
+            out = out.replace(s.as_str(), MASK);
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 impl Value {
@@ -39,6 +115,7 @@ impl Value {
             Value::Date(_) => "date",
             Value::List(_) => "list",
             Value::Record(_) => "record",
+            Value::Secret(_) => "secret",
         }
     }
 
@@ -80,6 +157,8 @@ impl Value {
             // programmes externes : secondes (`sleep 1.5`), date ISO 8601
             Value::Duration(ms) => Ok(if ms % 1000 == 0 { (ms / 1000).to_string() } else { format!("{}", *ms as f64 / 1000.0) }),
             Value::Date(_) => Ok(self.to_string().replace(' ', "T")),
+            // un programme externe reçoit le vrai texte (le journal, lui, le masque)
+            Value::Secret(s) => Ok(s.expose().to_string()),
             other => Err(VxsError::new(
                 ErrorKind::Type,
                 format!(
@@ -139,6 +218,9 @@ impl Value {
         match (self, other) {
             (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
                 (*a as f64) == *b
+            }
+            (Value::Secret(a), Value::String(b)) | (Value::String(b), Value::Secret(a)) => {
+                a.expose() == b
             }
             _ => self == other,
         }
@@ -345,6 +427,7 @@ impl fmt::Display for Value {
             Value::Path(p) => write!(f, "{}", p.display()),
             Value::Duration(ms) => write!(f, "{}", human_duration(*ms)),
             Value::Date(secs) => write!(f, "{}", format_date(*secs)),
+            Value::Secret(s) => write!(f, "{}", s.shown()),
             Value::List(items) => {
                 write!(f, "[")?;
                 for (i, v) in items.iter().enumerate() {
@@ -463,9 +546,29 @@ mod tests {
 // ---- conversion JSON ----
 
 impl Value {
+    /// JSON pour l'affichage ou un fichier : les secrets sont masqués.
     pub fn to_json(&self) -> serde_json::Value {
+        self.to_json_with(false)
+    }
+
+    /// JSON envoyé à un service autorisé (`http`) : les secrets sont lisibles.
+    pub fn to_json_exposed(&self) -> serde_json::Value {
+        self.to_json_with(true)
+    }
+
+    /// Texte d'une valeur pour un service autorisé : un secret est lisible.
+    pub fn expose_text(&self) -> String {
+        match self {
+            Value::Secret(s) => s.expose().to_string(),
+            other => other.to_string(),
+        }
+    }
+
+    fn to_json_with(&self, expose: bool) -> serde_json::Value {
         use serde_json::Value as J;
         match self {
+            Value::Secret(s) if expose => J::String(s.expose().to_string()),
+            Value::Secret(_) => J::String(MASK.into()),
             Value::Nothing => J::Null,
             Value::Bool(b) => J::Bool(*b),
             Value::Int(i) => J::from(*i),
@@ -474,10 +577,12 @@ impl Value {
             Value::String(s) => J::String(s.clone()),
             Value::Path(p) => J::String(p.to_string_lossy().into_owned()),
             Value::Duration(_) | Value::Date(_) => J::String(self.to_string()),
-            Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
-            Value::Record(r) => {
-                J::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
-            }
+            Value::List(l) => J::Array(l.iter().map(|v| v.to_json_with(expose)).collect()),
+            Value::Record(r) => J::Object(
+                r.iter()
+                    .map(|(k, v)| (k.clone(), v.to_json_with(expose)))
+                    .collect(),
+            ),
         }
     }
 

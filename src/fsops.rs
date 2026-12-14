@@ -13,6 +13,13 @@ use crate::permissions::resolve;
 use crate::value::Value;
 use std::path::{Path, PathBuf};
 
+/// Verrou de la corbeille (partagée avec les tâches de `each --parallel`).
+fn lock(
+    t: &std::sync::Mutex<crate::trash::Trash>,
+) -> std::sync::MutexGuard<'_, crate::trash::Trash> {
+    t.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn io(path: &Path, e: std::io::Error) -> VxsError {
     VxsError::new(ErrorKind::Io, format!("{} : {e}", path.display()))
 }
@@ -73,7 +80,12 @@ pub fn rm(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
                 format!("{} est un dossier : ajoutez --recursive", p.display()),
             ));
         }
-        it.act("rm", &[s(&p)], |_| {
+        it.act("rm", &[s(&p)], |it| {
+            // avec la corbeille : déplacé, pour `vxs undo`
+            if let Some(t) = it.trash.clone() {
+                let cwd = it.cwd.clone();
+                return lock(&t).remove(&p, &cwd).map(|_| Value::Nothing);
+            }
             let r = if meta.is_dir() {
                 std::fs::remove_dir_all(&p)
             } else {
@@ -162,13 +174,22 @@ pub fn cp(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
             format!("{} est un dossier : ajoutez --recursive", src.display()),
         ));
     }
-    it.act("cp", &[s(&src), s(&dst)], |_| {
+    it.act("cp", &[s(&src), s(&dst)], |it| {
+        let trash = it.trash.clone();
+        let cwd = it.cwd.clone();
+        // un fichier écrasé est réécrit sur place : son ancien contenu est gardé
+        let in_place = dst.symlink_metadata().is_ok_and(|m| m.is_file());
+        if let Some(t) = &trash {
+            lock(t).before_overwrite(&dst, &cwd, true)?;
+        }
         if dst.is_dir() {
             std::fs::remove_dir_all(&dst).map_err(|e| io(&dst, e))?;
         }
-        copy_recursive(&src, &dst)
-            .map_err(|e| io(&src, e))
-            .map(|_| Value::Nothing)
+        copy_recursive(&src, &dst).map_err(|e| io(&src, e))?;
+        if let (Some(t), false) = (&trash, in_place) {
+            lock(t).created(&dst, &cwd)?;
+        }
+        Ok(Value::Nothing)
     })
 }
 
@@ -178,10 +199,25 @@ pub fn mv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     it.check_write(&src)?;
     it.check_write(&dst)?;
     src.symlink_metadata().map_err(|e| io(&src, e))?;
-    it.act("mv", &[s(&src), s(&dst)], |_| {
-        std::fs::rename(&src, &dst)
-            .map_err(|e| io(&src, e))
-            .map(|_| Value::Nothing)
+    it.act("mv", &[s(&src), s(&dst)], |it| {
+        let Some(t) = it.trash.clone() else {
+            return std::fs::rename(&src, &dst)
+                .map_err(|e| io(&src, e))
+                .map(|_| Value::Nothing);
+        };
+        let cwd = it.cwd.clone();
+        let mut t = lock(&t);
+        // un fichier écrasé (--force) part dans la corbeille ; s'il ne
+        // peut pas l'être, le déplacement n'a pas lieu
+        let replaced = dst.symlink_metadata().is_ok_and(|m| !m.is_dir());
+        if replaced {
+            t.before_overwrite(&dst, &cwd, false)?;
+        }
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            return Err(io(&src, e));
+        }
+        t.moved(&src, &dst, &cwd)?;
+        Ok(Value::Nothing)
     })
 }
 
@@ -218,8 +254,15 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
         }
     };
     let label = if append { "save --append" } else { "save" };
-    it.act(label, &[s(&p)], |_| {
+    it.act(label, &[s(&p)], |it| {
         use std::io::Write;
+        let trash = it.trash.clone();
+        let cwd = it.cwd.clone();
+        let existed = p.symlink_metadata().is_ok();
+        let before = p.metadata().map_or(0, |m| m.len());
+        if let (Some(t), true, false) = (&trash, existed, append) {
+            lock(t).before_overwrite(&p, &cwd, true)?;
+        }
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -228,6 +271,14 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
             .open(&p)
             .map_err(|e| io(&p, e))?;
         f.write_all(text.as_bytes()).map_err(|e| io(&p, e))?;
+        drop(f);
+        if let Some(t) = &trash {
+            match (existed, append) {
+                (false, _) => lock(t).created(&p, &cwd)?,
+                (true, true) => lock(t).appended(&p, before, &cwd)?,
+                (true, false) => {}
+            }
+        }
         Ok(Value::Nothing)
     })
 }

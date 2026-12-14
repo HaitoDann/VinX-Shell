@@ -55,6 +55,8 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
     ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),
     ("archive", "archive create dest.zip source… | extract fichier dossier | list fichier [--force]", "Crée, liste ou extrait des archives .zip, .tar, .tar.gz. Rien n'est écrit hors du dossier d'extraction ; les liens sont refusés.", &["archive create sauvegarde.tar.gz ./docs", "archive list sauvegarde.tar.gz", "archive extract sauvegarde.tar.gz ./restaure"]),
+    ("secret", "secret \"texte\" | … -> secret | secret --env NOM | secret --ask \"Question\"", "Crée une valeur secrète (mot de passe, jeton). Elle n'est jamais affichée, ni écrite dans le journal d'audit ou un fichier (******). Un texte construit avec un secret (\"Bearer $jeton\") est un secret. Les programmes externes et http reçoivent le vrai texte. --env lit une variable d'environnement (autorisée par needs), --ask la demande au clavier sans l'afficher.", &["let jeton = (secret --env API_TOKEN)", "http get https://api.exemple.com --headers {Authorization: \"Bearer $jeton\"}", "^mysql -u admin --password $mdp"]),
+    ("reveal", "secret -> reveal", "Le texte d'un secret, pour une commande qui attend du texte. Il reste masqué dans ce que VXS affiche et journalise.", &["$jeton -> reveal -> length"]),
     ("input", "input \"Question\" [--secret]", "Pose une question et renvoie la réponse (masquée avec --secret).", &["let nom = (input \"Votre nom ?\")"]),
     ("confirm", "confirm \"Question\"", "Demande oui/non (non par défaut). Renvoie un booléen.", &["if (confirm \"Tout supprimer ?\") { rm ./tmp --recursive }"]),
     ("choose", "liste -> choose \"Titre\"", "Affiche un menu numéroté et renvoie l'élément choisi.", &["let f = (ls *.txt -> choose \"Quel fichier ?\")"]),
@@ -71,6 +73,20 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
 ];
 
 pub const TOPICS: &[(&str, &str)] = &[
+    (
+        "undo",
+        "\
+Annuler la dernière exécution : vxs undo
+  rm, mv, cp --force et save passent par une corbeille propre à chaque
+  exécution (un script, vxs -c, ou une ligne du REPL).
+  vxs undo              remet tout comme avant la dernière exécution
+  vxs undo --dry-run    montre ce qui serait fait
+  vxs undo --list       liste les exécutions gardées
+  Rien n'est écrasé : un fichier recréé ou modifié depuis est gardé.
+  Réglages : VXS_TRASH_DAYS (7 jours), VXS_TRASH_MAX (1gb ; un élément plus
+  gros est supprimé définitivement, avec un avertissement), VXS_TRASH_RUNS
+  (50 exécutions), VXS_TRASH_DIR, et VXS_UNDO=0 pour désactiver.",
+    ),
     (
         "flux",
         "\
@@ -171,7 +187,10 @@ et génère l'aide : vxs range.vxs --help",
 Ce que VXS protège
   - valeurs typées : une variable est toujours UN argument, jamais redécoupée ;
   - programmes lancés sans shell intermédiaire ;
-  - needs vérifié par VXS et, sous Linux, par le noyau (Landlock) ;
+  - needs vérifié par VXS et par le noyau : Landlock + seccomp sous Linux
+    (sans `net`, ni TCP ni UDP), Job Object sous Windows ;
+  - vxs undo : rm, mv, cp --force et save sont annulables (help undo) ;
+  - secret : une valeur jamais affichée ni journalisée (help secret) ;
   - environnement minimal transmis aux programmes d'un script ;
   - --dry-run et journal d'audit pour chaque action qui modifie le système ;
   - vxs trust : refuse un script modifié depuis sa validation.",

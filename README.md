@@ -4,10 +4,12 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 
 ## Principes
 
-- **Valeurs typées** (`string`, `int`, `float`, `size`, `duration`, `date`, `path`, `list`, `record`). Rien n'est jamais redécoupé : une variable vaut toujours **un seul** argument, et l'injection est impossible par construction.
+- **Valeurs typées** (`string`, `int`, `float`, `size`, `duration`, `date`, `path`, `list`, `record`, `secret`). Rien n'est jamais redécoupé : une variable vaut toujours **un seul** argument, et l'injection est impossible par construction.
 - **Toute erreur arrête le script**, y compris un programme externe qui renvoie un code non nul.
 - **Permissions déclarées** en tête de script avec un bloc `needs { … }`, facultatif. Avec `needs`, un script n'a **que** les droits déclarés. Sans `needs`, il fonctionne comme en bash, sauf en mode strict (`VXS_STRICT=1`) où il est refusé.
-- **Confinement par le noyau** (Landlock) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs`.
+- **Confinement par le noyau** (Landlock + seccomp sous Linux, Job Object sous Windows) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs`.
+- **`vxs undo`** : `rm`, `mv`, `cp --force` et `save` passent par une corbeille ; la dernière exécution s'annule d'une commande.
+- **Secrets** : une valeur `secret` n'est jamais affichée ni journalisée.
 - **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
 - **Journal d'audit** automatique de chaque action et de chaque refus de permission.
 - **Pas de `sh -c`** : les programmes externes reçoivent un argv direct.
@@ -275,7 +277,7 @@ needs {
 | `net` | réseau ouvert pour les programmes externes (fermé sinon) |
 | `env A, B` | variables d'environnement transmises en plus du minimum (`*` = toutes) |
 | `time 30s` | durée maximale du script ; au-delà, tout s'arrête (même dans un `try`) |
-| `memory 512mb` | mémoire maximale de chaque programme externe (Linux) |
+| `memory 512mb` | mémoire maximale de chaque programme externe (Linux et Windows) |
 | `all` | tous les droits (`needs all`) |
 
 **`needs` est facultatif.** Un petit script sans `needs` fonctionne comme en bash, avec tous les droits ; ses actions restent journalisées et `--dry-run` fonctionne. Dès qu'un script déclare `needs`, il n'a **que** ces droits. Pour VinX OS ou un serveur, le **mode strict** (`VXS_STRICT=1`) refuse tout script sans `needs` ; `needs all` y reste possible, mais il est alors écrit noir sur blanc.
@@ -293,9 +295,44 @@ Dans un script qui déclare `needs`, VXS vérifie lui-même ses commandes intég
 - Lecture des chemins `read`, écriture des chemins `write`.
 - Connexions TCP bloquées sauf avec `net`.
 
-`print (sandbox)` montre ce que le noyau prend en charge. Sur un noyau sans Landlock, un avertissement s'affiche et seules les vérifications de VXS restent actives.
+Et avec un filtre **seccomp** (Linux x86_64 et arm64) :
+- Sans `net`, toute socket Internet est refusée, **UDP compris** (Landlock ne filtre que le TCP).
+- Toujours interdits : `ptrace`, lecture de la mémoire d'autres processus, chargement de modules du noyau, `mount`, `bpf`, `io_uring`, `unshare`/`setns` (espaces de noms), changement de l'heure, `open_by_handle_at`… Le programme reçoit « opération non permise ».
+
+**Sous Windows**, chaque programme externe d'un script avec `needs` est créé suspendu, placé dans un **Job Object**, puis relancé : il ne peut rien lancer avant d'être enfermé. Le Job applique `memory`, interdit l'accès au presse-papiers, aux paramètres système, à l'arrêt de la session et aux objets d'interface des autres programmes. Les fichiers et le réseau, eux, ne sont pas confinés par le noyau (le confinement AppContainer demanderait de réécrire le lancement des programmes sans la bibliothèque standard de Rust : il n'est pas fait).
+
+`print (sandbox)` montre ce qui est actif (`filesystem`, `network`, `syscalls`, `job_object`). Sur un noyau sans Landlock ou sans seccomp, un avertissement s'affiche et seules les vérifications de VXS restent actives.
 
 Le REPL, `-c` et les scripts sans `needs` ont tous les droits, mais tout y est journalisé.
+
+## Annuler : `vxs undo`
+
+`rm`, `mv`, `cp --force` et `save` passent par une **corbeille transactionnelle** : chaque exécution (un script, `vxs -c`, ou une ligne du REPL) a son propre dossier et son journal d'opérations.
+
+```bash
+vxs nettoyage.vxs        # supprime, déplace, réécrit des fichiers…
+vxs undo --dry-run       # montre ce qui serait remis en place
+vxs undo                 # annule toute la dernière exécution
+vxs undo --list          # les exécutions gardées
+```
+
+- `rm` déplace l'élément dans la corbeille ; `save --force` et `cp --force` gardent l'ancien contenu (le fichier est réécrit sur place, ses droits sont conservés) ; `save --append` note la taille d'origine ; un fichier créé est retiré par `undo`.
+- **Rien n'est écrasé** : si un fichier a été recréé ou modifié depuis, `undo` le laisse et le signale.
+- Réglages : `VXS_TRASH_DAYS` (conservation, 7 jours), `VXS_TRASH_MAX` (taille, `1gb` ; un élément plus gros est supprimé définitivement, avec un avertissement), `VXS_TRASH_RUNS` (50 exécutions), `VXS_TRASH_DIR` (emplacement, par défaut `~/.local/state/vxs/trash`, `%LOCALAPPDATA%\vxs\trash` sous Windows), `VXS_UNDO=0` pour désactiver.
+- Les programmes externes (`^rm`, `^git`…) ne passent pas par la corbeille : seules les commandes de VXS sont annulables.
+
+## Secrets
+
+```vxs
+let jeton = (secret --env API_TOKEN)          # ou secret "…", secret --ask "Mot de passe ?"
+http get https://api.exemple.com --headers {Authorization: "Bearer $jeton"}
+^mysql -u admin --password $mdp
+print $jeton                                  # ******
+```
+
+Une valeur de type `secret` n'est **jamais affichée** ni écrite dans le journal d'audit, un message d'erreur, une simulation `[DRY]` ou un fichier JSON : elle devient `******`. Un texte construit avec un secret (`"Bearer $jeton"`, `$a + $jeton`) est lui-même un secret. Les programmes externes et `http` reçoivent le vrai texte. `$s -> reveal` le donne à une commande qui attend du texte (il reste masqué à l'affichage). Un paramètre `def f(mdp: secret)` convertit un texte en secret.
+
+Limites : la sortie d'un programme externe affichée directement dans le terminal n'est pas filtrée ; un secret de moins de 3 caractères n'est masqué que lorsqu'il est affiché seul ; un secret tapé en clair dans le REPL reste dans l'historique (préférez `--env` ou `--ask`).
 
 ## Journal d'audit
 
@@ -323,7 +360,9 @@ src/
   interpreter.rs  exécution tree-walking, appels externes, dry-run
   builtins.rs     commandes intégrées
   permissions.rs  needs, canonisation des chemins, vérifications
-  sandbox.rs      confinement Landlock des programmes externes
+  sandbox.rs      confinement : Landlock + seccomp (Linux), Job Object (Windows)
+  stream.rs       pipelines en flux (sources et étapes paresseuses)
+  trash.rs        corbeille transactionnelle et vxs undo
   audit.rs        journal d'audit JSON Lines
   fsops.rs        builtins qui modifient des fichiers (mkdir, rm, cp…)
   highlight.rs    coloration syntaxique dynamique du REPL
@@ -337,7 +376,7 @@ editors/vscode/   extension VS Code
 
 ## Limites connues
 
-- Landlock ne filtre ni l'UDP (donc les requêtes DNS) ni les sockets Unix.
+- Les sockets Unix restent permises aux programmes confinés (Landlock et seccomp ne les filtrent pas par chemin).
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Pas de contrôle des tâches (Ctrl-Z, `bg`, `fg`).
@@ -359,7 +398,7 @@ L'invite VinX affiche `utilisateur@machine dossier (branche) ✗code durée ❯`
 ## Windows
 
 VXS fonctionne sous Windows 10 et 11, avec les différences suivantes :
-- **Pas de confinement noyau.** Landlock n'existe que sous Linux. Les vérifications de `needs` faites par VXS s'appliquent toujours, mais un programme externe autorisé n'est pas confiné, et VXS l'indique par un avertissement.
+- **Confinement partiel.** Landlock et seccomp n'existent que sous Linux. Les vérifications de `needs` faites par VXS s'appliquent toujours, et un programme externe est placé dans un Job Object (mémoire, interface), mais ses fichiers et son réseau ne sont pas confinés par le noyau. VXS l'indique par un avertissement.
 - **Les chemins** peuvent s'écrire `C:\Users\ana`, `C:/Users/ana`, `.\script.vxs` ou `~\docs`.
 - **Les commandes internes de `cmd.exe`** (`dir`, `echo`, `type`…) ne sont pas des programmes : utilisez les builtins de VXS (`ls`, `print`, `open`).
 - Le journal et l'historique sont dans `%LOCALAPPDATA%\vxs\`.

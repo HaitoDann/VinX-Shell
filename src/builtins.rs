@@ -531,6 +531,11 @@ fn sandbox(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value
             "landlock_abi".into(),
             abi.map_or(Value::Nothing, |v| Value::Int(v as i64)),
         ),
+        (
+            "syscalls".into(),
+            Value::Bool(crate::sandbox::seccomp_active()),
+        ),
+        ("job_object".into(), Value::Bool(cfg!(windows))),
     ]))
 }
 

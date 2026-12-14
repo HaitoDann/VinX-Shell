@@ -32,6 +32,7 @@ usage :
   vxs trust script.vxs         valide un script après relecture
   vxs untrust script.vxs       retire la validation
   vxs trusted                  liste les scripts validés
+  vxs undo [--list] [--dry-run]  annule la dernière exécution (corbeille)
 
 options :
   --dry-run        affiche les actions qui modifient le système sans les faire
@@ -41,6 +42,9 @@ options :
   -V, --version
 
 fichiers :
+  corbeille (undo)  ~/.local/state/vxs/trash (Windows : %LOCALAPPDATA%\\vxs\\trash) ;
+                    VXS_UNDO=0 la désactive, VXS_TRASH_DAYS (7), VXS_TRASH_MAX (1gb),
+                    VXS_TRASH_RUNS (50), VXS_TRASH_DIR
   journal d'audit   $VXS_AUDIT_LOG, sinon ~/.local/state/vxs/audit.log
                     (Windows : %LOCALAPPDATA%\\vxs\\audit.log)
   configuration     ~/.config/vxs/config.vxs (Windows : %APPDATA%\\vxs\\config.vxs),
@@ -86,6 +90,7 @@ fn real_main() -> ExitCode {
         Some("trust") => return cmd_trust(&argv[1..], true),
         Some("untrust") => return cmd_trust(&argv[1..], false),
         Some("trusted") => return cmd_trusted(),
+        Some("undo") => return cmd_undo(&argv[1..]),
         Some("ide") => {
             return match vxs::ide::run(argv.get(1).map(PathBuf::from)) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -144,6 +149,11 @@ fn real_main() -> ExitCode {
             "<repl>".into()
         }
     });
+    if let Some(cfg) = vxs::trash::Config::from_env() {
+        it.trash = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            vxs::trash::Trash::new(cfg, script_name.clone()),
+        )));
+    }
     match default_path() {
         Some(p) => it.audit = Some(Audit::new(p, script_name)),
         None => return fail(
@@ -190,6 +200,82 @@ fn real_main() -> ExitCode {
             eprintln!("{}", e.render(&src, &name));
             exit_code(&e)
         }
+    }
+}
+
+/// `vxs undo [--list] [--dry-run]` : annule la dernière exécution.
+fn cmd_undo(args: &[String]) -> ExitCode {
+    let list = args.iter().any(|a| a == "--list");
+    let dry = args.iter().any(|a| a == "--dry-run");
+    if let Some(a) = args.iter().find(|a| *a != "--list" && *a != "--dry-run") {
+        return fail(format!(
+            "undo : option inconnue {a} (usage : vxs undo [--list] [--dry-run])"
+        ));
+    }
+    let Some(cfg) = vxs::trash::Config::from_env() else {
+        return fail("la corbeille est désactivée (VXS_UNDO=0) ou sans emplacement");
+    };
+    let runs = vxs::trash::runs(&cfg);
+    let when = |ts: f64| vxs::value::format_date(ts as i64);
+    if list {
+        if runs.is_empty() {
+            println!("La corbeille est vide.");
+        }
+        for (i, r) in runs.iter().enumerate() {
+            println!(
+                "{}{}  {}  ({} opération(s), {})  dans {}",
+                if i == 0 { "→ " } else { "  " },
+                when(r.ts),
+                r.script,
+                r.ops,
+                vxs::value::human_size(r.bytes),
+                r.cwd
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+    let Some(run) = runs.first() else {
+        println!("Rien à annuler : la corbeille est vide.");
+        return ExitCode::SUCCESS;
+    };
+    println!(
+        "{} : {} du {}",
+        if dry {
+            "Simulation de l'annulation"
+        } else {
+            "Annulation"
+        },
+        run.script,
+        when(run.ts)
+    );
+    let mut audit = default_path().map(|p| Audit::new(p, "vxs undo"));
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let id = match (&mut audit, dry) {
+        (Some(a), false) => match a.start("undo", &[run.dir.display().to_string()], &cwd) {
+            Ok(id) => Some(id),
+            Err(e) => return fail(e.message),
+        },
+        _ => None,
+    };
+    let r = vxs::trash::undo(run, dry);
+    if let (Some(a), Some(id)) = (&audit, id) {
+        let _ = a.end(&id, r.as_ref().map(|_| ()));
+    }
+    match r {
+        Ok(rep) => {
+            for l in &rep.done {
+                println!("  ✓ {l}");
+            }
+            for l in &rep.skipped {
+                println!("  ✗ {l}");
+            }
+            if rep.skipped.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => fail(e.message),
     }
 }
 
@@ -480,6 +566,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 let started = std::time::Instant::now();
                 let r = it.run_source(&line, Mode::Interactive);
                 it.last_duration_ms = started.elapsed().as_millis() as i64;
+                // chaque ligne du REPL est une exécution distincte pour `vxs undo`
+                if let Some(t) = &it.trash {
+                    t.lock().unwrap_or_else(|e| e.into_inner()).end_run();
+                }
                 it.last_status = match &r {
                     Ok(()) => 0,
                     Err(e) if e.kind == ErrorKind::Interrupted => 130,

@@ -17,6 +17,18 @@
 | 4 | `archive extract` écrivait à travers un lien symbolique déjà présent dans la destination | **Haute** (écriture hors des droits) | Les liens dans le chemin de destination sont refusés, avant toute écriture. | `archive_cannot_write_through_a_link` |
 | 5 | `http` suivait les redirections vers n'importe quel site | **Haute** (le web autorisé site par site devenait ouvert) | Les redirections sont suivies à la main, et chaque site doit être autorisé. | `http_redirect_to_another_site_is_refused` |
 
+| 6 | `range -9223372036854775807 9223372036854775807` : la soustraction débordait, la limite de 50 millions était contournée, puis l'allocation faisait planter VXS | Moyenne (plantage) | Calcul en 128 bits ; `range` est un flux, la limite ne s'applique qu'en mémoire ; Ctrl-C et `time` sont vérifiés tous les 4096 éléments | `huge_range_respects_the_time_limit` |
+| 7 | Un programme confiné pouvait ouvrir des sockets **UDP** (et donc faire des requêtes DNS ou exfiltrer des données) malgré l'absence de `net` : Landlock ne filtre que le TCP | **Haute** (contournement des permissions) | Filtre seccomp : sans `net`, `socket(AF_INET/AF_INET6/AF_PACKET)` est refusé | `confined_program_cannot_open_network_sockets` |
+| 8 | Un programme confiné pouvait utiliser `io_uring`, `ptrace`, `unshare` ou `open_by_handle_at`, qui ouvrent des chemins de contournement du confinement | Moyenne | Ces appels système sont refusés par seccomp | `confined_program_cannot_open_network_sockets` |
+| 9 | Sous Windows, `memory` n'était pas appliqué et un programme pouvait lancer d'autres programmes hors de tout contrôle | Moyenne | Job Object : le programme est créé suspendu, enfermé, puis relancé | `confined_program_runs_inside_a_job_object` |
+
+## Protections ajoutées (chantier 2)
+
+- **seccomp** (Linux x86_64/arm64) en plus de Landlock, pour tout programme externe d'un script avec `needs` : liste d'appels système refusés (EPERM) et refus des sockets Internet sans `net`. Les appels d'une autre architecture (ABI x32, 32 bits) arrêtent le programme. Le filtre est préparé avant `fork` et installé sans allocation entre `fork` et `exec`.
+- **Job Object** (Windows) : création suspendue, limite mémoire, restrictions d'interface (presse-papiers, bureau, paramètres système, arrêt de session). Si le programme ne peut pas être enfermé, il est arrêté avant d'avoir démarré.
+- **Corbeille transactionnelle** : `rm`, `mv`, `cp --force`, `save` sont annulables par `vxs undo`. La corbeille est privée (mode 700). Le journal d'une opération est écrit (et synchronisé sur le disque) **avant** l'opération. `undo` n'écrase jamais un fichier recréé ou modifié depuis (empreinte SHA-256).
+- **Type `secret`** : masqué (`******`) dans l'affichage, les erreurs, les simulations, le JSON et le journal d'audit. Le masquage repose sur un registre des secrets connus du processus : même un secret passé à un programme externe et réapparu dans sa sortie capturée reste masqué.
+
 ## Vérifié et sain
 
 - Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification.
@@ -26,6 +38,8 @@
 
 ## Limites connues
 
-- **Windows :** pas de confinement des programmes externes par le noyau (voir le README).
+- **Windows :** les fichiers et le réseau des programmes externes ne sont pas confinés par le noyau (le Job Object limite la mémoire et l'interface). AppContainer n'est pas utilisé : il demanderait de lancer les programmes sans `std::process`.
+- Les sockets Unix restent permises aux programmes confinés.
+- Un secret affiché directement par un programme externe dans le terminal (sortie non capturée) n'est pas masqué.
 - Une boucle qui fait grossir une donnée en la recopiant à chaque tour peut être très lente. `time` dans `needs` borne la durée.
 - Cette relecture a été faite par l'auteur du code. Un audit par une personne extérieure reste nécessaire avant une diffusion large.

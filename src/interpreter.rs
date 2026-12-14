@@ -93,6 +93,8 @@ pub struct Interpreter {
     pub capture_external: bool,
     /// Journal d'audit ; `None` le désactive (tests uniquement).
     pub audit: Option<Audit>,
+    /// Corbeille transactionnelle (`vxs undo`) ; `None` : suppressions définitives.
+    pub trash: Option<Arc<std::sync::Mutex<crate::trash::Trash>>>,
     /// Confine les programmes externes avec Landlock selon `policy`.
     pub sandbox: bool,
     /// Heure limite fixée par `needs: time …`.
@@ -153,6 +155,7 @@ impl Interpreter {
             out: Box::new(std::io::stdout()),
             capture_external: false,
             audit: None,
+            trash: None,
             sandbox: true,
             deadline: None,
             strict: std::env::var("VXS_STRICT").is_ok_and(|v| v == "1"),
@@ -551,12 +554,15 @@ impl Interpreter {
 
     /// Affiche une question sans retour à la ligne.
     pub fn prompt(&mut self, text: &str) -> Result<()> {
+        let text = crate::value::mask(text);
         write!(self.out, "{text}")
             .and_then(|_| self.out.flush())
             .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))
     }
 
+    /// Écrit une ligne de sortie ; un secret connu y est toujours masqué.
     pub fn emit(&mut self, text: &str) -> Result<()> {
+        let text = crate::value::mask(text);
         writeln!(self.out, "{text}").map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))
     }
 
@@ -959,6 +965,7 @@ impl Interpreter {
                 );
                 let (items, results, next) = (&items, &results, &next);
                 let cancel_w = cancel.clone();
+                let trash = self.trash.clone();
                 // pile large : récursion profonde possible dans une tâche
                 let builder = std::thread::Builder::new().stack_size(64 * 1024 * 1024);
                 let spawned = builder.spawn_scoped(sc, move || {
@@ -974,6 +981,7 @@ impl Interpreter {
                     w.deadline = deadline;
                     w.depth = depth;
                     w.audit = audit;
+                    w.trash = trash;
                     w.capture_external = true;
                     w.interactive_input = false;
                     w.input = Box::new(std::io::empty());
@@ -1479,6 +1487,23 @@ impl Interpreter {
         Ok(cmd)
     }
 
+    /// Lance un programme préparé par [`prepare_command`] ; sous Windows,
+    /// il est enfermé dans son Job Object avant de démarrer.
+    pub(crate) fn spawn_child(
+        &self,
+        cmd: &mut std::process::Command,
+    ) -> std::io::Result<std::process::Child> {
+        let mut child = cmd.spawn()?;
+        if self.sandbox {
+            if let Err(e) = sandbox::after_spawn(&child, &self.policy) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(std::io::Error::other(e.message));
+            }
+        }
+        Ok(child)
+    }
+
     fn program_path(&self, name: &str) -> PathBuf {
         if name.contains('/') {
             self.cwd.join(name)
@@ -1574,7 +1599,7 @@ impl Interpreter {
             if i + 1 < n || capture {
                 cmd.stdout(Stdio::piped());
             }
-            let mut child = match cmd.spawn() {
+            let mut child = match self.spawn_child(&mut cmd) {
                 Ok(c) => c,
                 Err(e) => {
                     kill_all(&mut children);
@@ -1690,7 +1715,7 @@ impl Interpreter {
         if capture {
             cmd.stdout(Stdio::piped());
         }
-        let mut child = cmd.spawn().map_err(|e| {
+        let mut child = self.spawn_child(&mut cmd).map_err(|e| {
             let msg = if e.kind() == std::io::ErrorKind::NotFound {
                 format!("commande introuvable : `{name}`")
             } else {
@@ -1846,6 +1871,7 @@ impl Interpreter {
             },
             ExprKind::Interp(parts) => {
                 let mut s = String::new();
+                let mut secret = false;
                 for p in parts {
                     match p {
                         StrPart::Lit(l) => s.push_str(l),
@@ -1854,11 +1880,22 @@ impl Interpreter {
                             for f in path {
                                 v = v.get(f).map_err(|err| err.with_span(*span))?;
                             }
-                            s.push_str(&v.to_string());
+                            match &v {
+                                // `"Bearer $jeton"` : le texte entier devient secret
+                                Value::Secret(x) => {
+                                    secret = true;
+                                    s.push_str(x.expose());
+                                }
+                                v => s.push_str(&v.to_string()),
+                            }
                         }
                     }
                 }
-                Value::String(s)
+                if secret {
+                    Value::Secret(crate::value::Secret::derived(s))
+                } else {
+                    Value::String(s)
+                }
             }
             ExprKind::Var(name) => self.var(name, e.span)?,
             ExprKind::Field(name) => match row {
@@ -2042,6 +2079,7 @@ fn coerce(p: &Param, v: Value) -> Result<Value> {
     }
     match (ty, v) {
         ("path", Value::String(s)) => Ok(Value::Path(PathBuf::from(s))),
+        ("secret", Value::String(s)) => Ok(Value::Secret(crate::value::Secret::new(s))),
         ("float", Value::Int(i)) => Ok(Value::Float(i as f64)),
         (_, v) => Err(VxsError::new(
             ErrorKind::Type,
@@ -2083,6 +2121,18 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             (Float(a), Float(b)) => Float(a + b),
             (Int(a), Float(b)) | (Float(b), Int(a)) => Float(*a as f64 + b),
             (String(a), String(b)) => String(format!("{a}{b}")),
+            // un texte construit avec un secret est un secret
+            (Secret(a), Secret(b)) => Secret(crate::value::Secret::derived(format!(
+                "{}{}",
+                a.expose(),
+                b.expose()
+            ))),
+            (Secret(a), String(b)) => {
+                Secret(crate::value::Secret::derived(format!("{}{b}", a.expose())))
+            }
+            (String(a), Secret(b)) => {
+                Secret(crate::value::Secret::derived(format!("{a}{}", b.expose())))
+            }
             (List(a), List(b)) => List(a.iter().chain(b).cloned().collect()),
             (Path(a), String(b)) => Path(permissions::normalize(&a.join(b))),
             (Duration(a), Duration(b)) => Duration(a.checked_add(*b).ok_or_else(overflow)?),

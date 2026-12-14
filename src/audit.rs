@@ -82,7 +82,8 @@ impl Audit {
             opts.mode(0o600);
         }
         let mut f = opts.open(&self.path).map_err(fail)?;
-        let mut line = entry.to_string();
+        // un secret n'est jamais écrit dans le journal
+        let mut line = crate::value::mask(&entry.to_string()).into_owned();
         line.push('\n');
         f.write_all(line.as_bytes()).map_err(fail)
     }

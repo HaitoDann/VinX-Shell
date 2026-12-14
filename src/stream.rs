@@ -380,12 +380,21 @@ pub(crate) struct Range {
     pub step: i64,
     pub done: bool,
     pub span: Span,
+    pub count: u32,
 }
 
 impl Source for Range {
-    fn next(&mut self, _it: &mut Interpreter) -> Option<Result<Value>> {
+    fn next(&mut self, it: &mut Interpreter) -> Option<Result<Value>> {
         if self.done || self.cur > self.end {
             return None;
+        }
+        // un range peut être immense : Ctrl-C et `time` restent vérifiés
+        self.count = self.count.wrapping_add(1);
+        if self.count % 4096 == 0 {
+            if let Err(e) = it.checkpoint() {
+                self.done = true;
+                return Some(Err(e));
+            }
         }
         let v = self.cur;
         match self.cur.checked_add(self.step) {
@@ -764,6 +773,7 @@ impl Interpreter {
                                 step,
                                 done: false,
                                 span: c.span,
+                                count: 0,
                             })),
                             false,
                         ));
@@ -1018,7 +1028,7 @@ impl Interpreter {
                 }
             }
             cmd.stdout(Stdio::piped());
-            let mut child = match cmd.spawn() {
+            let mut child = match self.spawn_child(&mut cmd) {
                 Ok(c) => c,
                 Err(e) => {
                     let msg = if e.kind() == std::io::ErrorKind::NotFound {

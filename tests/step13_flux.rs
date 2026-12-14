@@ -4,9 +4,7 @@ mod common;
 #[cfg(unix)]
 use common::exec;
 use common::{fail, run, run_at};
-use vxs::ErrorKind;
-#[cfg(unix)]
-use vxs::Mode;
+use vxs::{ErrorKind, Mode};
 
 #[test]
 fn range_is_lazy_and_first_stops_early() {
@@ -178,4 +176,16 @@ fn display_streams_simple_values() {
         run("[\"\"] -> each { $it }"),
         run("range 1 1 -> each { \"\" }")
     );
+}
+
+#[test]
+fn huge_range_respects_the_time_limit() {
+    // autrefois : dépassement de capacité, puis plantage du programme
+    let e = exec(
+        "needs {\n    time 1s\n}\nrange -9223372036854775807 9223372036854775807 -> length",
+        Mode::Script,
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Timeout);
 }

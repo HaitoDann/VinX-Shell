@@ -27,10 +27,14 @@ pub const NAMES: &[&str] = &[
     "input",
     "confirm",
     "choose",
+    "secret",
+    "reveal",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
     Some(match name {
+        "secret" => secret,
+        "reveal" => reveal,
         "http" => http,
         "prompt-info" => prompt_info,
         "exists" => exists,
@@ -51,6 +55,8 @@ fn usage(u: &str) -> VxsError {
 fn text(v: &(Value, Span), what: &str) -> Result<String> {
     match &v.0 {
         Value::String(s) => Ok(s.clone()),
+        // un secret (jeton dans l'URL…) est utilisable ; le journal le masque
+        Value::Secret(s) => Ok(s.expose().to_string()),
         other => Err(VxsError::at(
             ErrorKind::Type,
             format!("{what} : texte attendu, reçu {}", other.type_name()),
@@ -86,7 +92,7 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
                 "full" => full = true,
                 "headers" => match args.next() {
                     Some(BArg::Val(Value::Record(r), _)) => {
-                        headers = r.into_iter().map(|(k, v)| (k, v.to_string())).collect()
+                        headers = r.into_iter().map(|(k, v)| (k, v.expose_text())).collect()
                     }
                     _ => {
                         return Err(VxsError::at(
@@ -176,8 +182,8 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
                 Some(Value::String(s)) => req.send_string(s),
                 Some(v @ (Value::Record(_) | Value::List(_))) => req
                     .set("Content-Type", "application/json")
-                    .send_string(&serde_json::to_string(&v.to_json()).unwrap_or_default()),
-                Some(v) => req.send_string(&v.to_string()),
+                    .send_string(&serde_json::to_string(&v.to_json_exposed()).unwrap_or_default()),
+                Some(v) => req.send_string(&v.expose_text()),
             };
             let resp = match resp {
                 Ok(r) => r,
@@ -814,6 +820,77 @@ fn ask_secret(it: &mut Interpreter, prompt: &str) -> Result<String> {
     let _ = crossterm::terminal::disable_raw_mode();
     println!();
     r.map(|_| s)
+}
+
+/// `secret "texte"`, `… -> secret`, `secret --env NOM`, `secret --ask "Question"` :
+/// crée une valeur secrète, jamais affichée ni écrite dans le journal.
+fn secret(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, flags) = split("secret", args, &["env", "ask"])?;
+    max_args("secret", &vals, 1)?;
+    let given = vals.first().map(|(v, s)| (v.clone(), *s));
+    let txt = |v: Value, s: Span| -> Result<String> {
+        match v {
+            Value::String(t) => Ok(t),
+            Value::Secret(x) => Ok(x.expose().to_string()),
+            other => Err(VxsError::at(
+                ErrorKind::Type,
+                format!("`secret` attend du texte, reçu {}", other.type_name()),
+                s,
+            )),
+        }
+    };
+    let value = if flags.iter().any(|f| f == "env") {
+        let Some((v, s)) = given else {
+            return Err(VxsError::new(ErrorKind::Syntax, "usage : secret --env NOM"));
+        };
+        let name = txt(v, s)?;
+        if !it.policy.env_allowed(&name) {
+            let r = Err(VxsError::at(
+                ErrorKind::Permission,
+                format!("refusé : la variable d'environnement {name} n'est pas autorisée (ajoutez `env {name}` dans needs)"),
+                s,
+            ));
+            return it.denied(r).map(|_| Value::Nothing);
+        }
+        std::env::var(&name).map_err(|_| {
+            VxsError::at(
+                ErrorKind::Name,
+                format!("variable d'environnement {name} absente"),
+                s,
+            )
+        })?
+    } else if flags.iter().any(|f| f == "ask") {
+        let prompt = match given {
+            Some((v, s)) => format!("{} ", txt(v, s)?),
+            None => "Secret : ".into(),
+        };
+        ask_secret(it, &prompt)?
+    } else {
+        match (given, input) {
+            (Some((v, s)), _) => txt(v, s)?,
+            (None, Value::Nothing) => {
+                return Err(VxsError::new(
+                    ErrorKind::Syntax,
+                    "usage : secret \"texte\" | … -> secret | secret --env NOM | secret --ask \"Question\"",
+                ))
+            }
+            (None, v) => txt(v, Span::default())?,
+        }
+    };
+    Ok(Value::Secret(crate::value::Secret::new(value)))
+}
+
+/// `$s -> reveal` : le texte d'un secret, pour une commande qui attend du
+/// texte. Il reste masqué dans tout ce que VXS affiche ou journalise.
+fn reveal(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    split("reveal", args, &[])?;
+    match input {
+        Value::Secret(s) => Ok(Value::String(s.expose().to_string())),
+        other => Err(VxsError::new(
+            ErrorKind::Type,
+            format!("`reveal` attend un secret, reçu {}", other.type_name()),
+        )),
+    }
 }
 
 /// `input "Votre nom ?" [--secret]` : lit une ligne.

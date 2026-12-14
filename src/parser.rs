@@ -407,7 +407,7 @@ impl Parser {
                 if let Some(t) = &ty {
                     const TYPES: &[&str] = &[
                         "any", "nothing", "bool", "int", "float", "size", "duration", "date",
-                        "string", "path", "list", "record",
+                        "string", "path", "list", "record", "secret",
                     ];
                     if !TYPES.contains(&t.as_str()) {
                         return Err(VxsError::at(

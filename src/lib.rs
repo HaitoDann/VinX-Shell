@@ -23,6 +23,7 @@ pub mod platform;
 pub mod prompt;
 pub mod sandbox;
 pub mod stdlib;
+pub mod trash;
 pub mod trust;
 pub mod value;
 
