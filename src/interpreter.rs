@@ -1036,6 +1036,20 @@ impl Interpreter {
     /// Appel d'une fonction `def`. Elle ne voit que ses paramètres, `$in`
     /// (l'entrée du pipeline) et les globales : pas les variables de l'appelant.
     fn call(&mut self, f: &FnDef, input: Value, args: Vec<BArg>, span: Span) -> Result<Value> {
+        // la pile grandit si besoin : la récursion profonde (jusqu'à MAX_DEPTH)
+        // reste sûre même sur un thread à petite pile (tests, bibliothèque)
+        stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+            self.call_inner(f, input, args, span)
+        })
+    }
+
+    fn call_inner(
+        &mut self,
+        f: &FnDef,
+        input: Value,
+        args: Vec<BArg>,
+        span: Span,
+    ) -> Result<Value> {
         if self.depth >= MAX_DEPTH {
             return Err(VxsError::at(
                 ErrorKind::Command,
