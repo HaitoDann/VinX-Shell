@@ -527,6 +527,7 @@ impl Parser {
                 iter,
                 body,
                 span: start.to(Span::new(self.prev_end(), self.prev_end())),
+                code: Default::default(),
             });
         }
         // réassignation : `nom = valeur`
@@ -603,6 +604,7 @@ impl Parser {
                 Ok(Element::Where {
                     span: tok.span.to(cond.span),
                     cond,
+                    code: Default::default(),
                 })
             }
             // `now - 7d` en tête : une expression, pas la commande seule
@@ -640,6 +642,7 @@ impl Parser {
                     parallel,
                     body,
                     span: tok.span.to(Span::new(end, end)),
+                    code: Default::default(),
                 })
             }
             TokenKind::Word(w) if w.starts_with('^') && w.len() > 1 => {

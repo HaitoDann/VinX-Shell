@@ -31,6 +31,43 @@ pub(crate) trait Source {
     fn collect_check(&self) -> Result<()> {
         Ok(())
     }
+    /// Vrai si produire des éléments d'avance ne change rien d'observable
+    /// (ni affichage, ni variable extérieure lue ou modifiée, ni programme).
+    fn pure(&self) -> bool {
+        false
+    }
+    /// Ajoute jusqu'à `max` éléments à `out` (par lots : moins d'appels).
+    /// Une source qui n'est pas [`pure`](Source::pure) les produit un par un.
+    fn fill(&mut self, it: &mut Interpreter, out: &mut Vec<Value>, max: usize) -> Fill {
+        default_fill(self, it, out, max)
+    }
+}
+
+/// Fin d'un lot.
+pub(crate) enum Fill {
+    More,
+    Done,
+    Err(VxsError),
+}
+
+/// Taille d'un lot.
+const BATCH: usize = 4096;
+
+/// Remplissage élément par élément.
+fn default_fill(
+    s: &mut (impl Source + ?Sized),
+    it: &mut Interpreter,
+    out: &mut Vec<Value>,
+    max: usize,
+) -> Fill {
+    for _ in 0..max {
+        match s.next(it) {
+            Some(Ok(v)) => out.push(v),
+            Some(Err(e)) => return Fill::Err(e),
+            None => return Fill::Done,
+        }
+    }
+    Fill::More
 }
 
 pub(crate) type BoxSource<'a> = Box<dyn Source + 'a>;
@@ -49,8 +86,12 @@ impl Interpreter {
     pub(crate) fn collect(&mut self, mut s: BoxSource<'_>) -> Result<Value> {
         s.collect_check()?;
         let mut out = Vec::new();
-        while let Some(v) = s.next(self) {
-            out.push(v?);
+        loop {
+            match s.fill(self, &mut out, BATCH) {
+                Fill::More => {}
+                Fill::Done => break,
+                Fill::Err(e) => return Err(e),
+            }
         }
         Ok(if out.is_empty() {
             s.empty_value()
@@ -141,8 +182,21 @@ impl Interpreter {
         mut src: BoxSource<'_>,
         body: &[Stmt],
         iter_span: Span,
+        chunk: Option<&super::vm::Chunk>,
     ) -> Result<()> {
         let base = self.scopes.len();
+        if let Some(c) = chunk {
+            let mut frame = super::vm::Frame::new(c);
+            let mut seen = false;
+            loop {
+                self.checkpoint()?;
+                let Some(item) = src.next(self) else { break };
+                seen = true;
+                frame.slots[0] = item?;
+                self.run_chunk(c, &mut frame)?;
+            }
+            return self.for_end(seen, &mut src, iter_span);
+        }
         self.scopes.push(Scope::from([(
             var.to_string(),
             Var {
@@ -168,6 +222,10 @@ impl Interpreter {
         })();
         self.scopes.pop();
         r?;
+        self.for_end(seen, &mut src, iter_span)
+    }
+
+    fn for_end(&mut self, seen: bool, src: &mut BoxSource<'_>, iter_span: Span) -> Result<()> {
         if !seen {
             let v = src.empty_value();
             if !matches!(v, Value::List(_)) {
@@ -237,6 +295,10 @@ pub(crate) struct Where<'a> {
     pub span: Span,
     pub scope: Option<Scope>,
     pub any: bool,
+    pub chunk: Option<std::sync::Arc<super::vm::Chunk>>,
+    pub frame: Option<super::vm::Frame>,
+    /// Lot reçu de la source (mode par lots).
+    pub buf: Vec<Value>,
 }
 
 impl Source for Where<'_> {
@@ -251,7 +313,8 @@ impl Source for Where<'_> {
                         let v = self.inner.empty_value();
                         if !matches!(v, Value::List(_)) {
                             return Some(
-                                it.filter(v, self.cond, self.span).map(|_| Value::Nothing),
+                                it.filter(v, self.cond, self.span, None)
+                                    .map(|_| Value::Nothing),
                             );
                         }
                     }
@@ -259,6 +322,19 @@ impl Source for Where<'_> {
                 }
             };
             self.any = true;
+            if let (Some(c), Some(f)) = (&self.chunk, &mut self.frame) {
+                f.slots[0] = item;
+                let keep = it
+                    .run_chunk(c, f)
+                    .and_then(|v| super::cond_value(v, self.cond));
+                match keep {
+                    Ok(true) => {
+                        return Some(Ok(std::mem::replace(&mut f.slots[0], Value::Nothing)))
+                    }
+                    Ok(false) => continue,
+                    Err(e) => return Some(Err(e)),
+                }
+            }
             let mut scope = self.scope.take().unwrap_or_else(|| {
                 Scope::from([(
                     "it".to_string(),
@@ -282,6 +358,37 @@ impl Source for Where<'_> {
             }
         }
     }
+    fn pure(&self) -> bool {
+        self.chunk.as_ref().is_some_and(|c| c.local) && self.inner.pure()
+    }
+    fn fill(&mut self, it: &mut Interpreter, out: &mut Vec<Value>, max: usize) -> Fill {
+        if !self.pure() {
+            return default_fill(self, it, out, max);
+        }
+        let (Some(c), Some(f)) = (&self.chunk, &mut self.frame) else {
+            unreachable!()
+        };
+        let end = self.inner.fill(it, &mut self.buf, max);
+        let start = out.len();
+        for item in self.buf.drain(..) {
+            self.any = true;
+            f.slots[0] = item;
+            let keep = it
+                .run_chunk(c, f)
+                .and_then(|v| super::cond_value(v, self.cond));
+            match keep {
+                Ok(true) => out.push(std::mem::replace(&mut f.slots[0], Value::Nothing)),
+                Ok(false) => {}
+                Err(e) => return Fill::Err(e),
+            }
+        }
+        match end {
+            // rien reçu du tout : le contrôle de fin habituel (`next`)
+            Fill::Done if !self.any => default_fill(self, it, out, max),
+            Fill::More if out.len() == start => self.fill(it, out, max),
+            end => end,
+        }
+    }
 }
 
 /// `each` paresseux (sans `--parallel`).
@@ -292,6 +399,10 @@ pub(crate) struct Each<'a> {
     pub scope: Option<Scope>,
     /// Au moins un élément reçu.
     pub saw: bool,
+    pub chunk: Option<std::sync::Arc<super::vm::Chunk>>,
+    pub frame: Option<super::vm::Frame>,
+    /// Lot reçu de la source (mode par lots).
+    pub buf: Vec<Value>,
 }
 
 impl Source for Each<'_> {
@@ -304,6 +415,13 @@ impl Source for Each<'_> {
             self.saw = true;
             if let Err(e) = it.checkpoint() {
                 return Some(Err(e));
+            }
+            if let (Some(c), Some(f)) = (&self.chunk, &mut self.frame) {
+                f.slots[0] = item;
+                match it.run_chunk(c, f) {
+                    Ok(Value::Nothing) => continue,
+                    r => return Some(r),
+                }
             }
             let mut scope = self.scope.take().unwrap_or_else(|| {
                 Scope::from([(
@@ -331,6 +449,36 @@ impl Source for Each<'_> {
             Value::Nothing
         } else {
             Value::List(vec![])
+        }
+    }
+    fn pure(&self) -> bool {
+        self.chunk.as_ref().is_some_and(|c| c.local) && self.inner.pure()
+    }
+    fn fill(&mut self, it: &mut Interpreter, out: &mut Vec<Value>, max: usize) -> Fill {
+        if !self.pure() {
+            return default_fill(self, it, out, max);
+        }
+        let (Some(c), Some(f)) = (&self.chunk, &mut self.frame) else {
+            unreachable!()
+        };
+        let end = self.inner.fill(it, &mut self.buf, max);
+        let start = out.len();
+        for item in self.buf.drain(..) {
+            self.saw = true;
+            if let Err(e) = it.checkpoint() {
+                return Fill::Err(e);
+            }
+            f.slots[0] = item;
+            match it.run_chunk(c, f) {
+                Ok(Value::Nothing) => {}
+                Ok(v) => out.push(v),
+                Err(e) => return Fill::Err(e),
+            }
+        }
+        match end {
+            // tout filtré : le lot suivant
+            Fill::More if out.len() == start => self.fill(it, out, max),
+            end => end,
         }
     }
     fn collect_check(&self) -> Result<()> {
@@ -407,6 +555,29 @@ impl Source for Range {
             None => self.done = true,
         }
         Some(Ok(Value::Int(v)))
+    }
+    fn pure(&self) -> bool {
+        true
+    }
+    fn fill(&mut self, it: &mut Interpreter, out: &mut Vec<Value>, max: usize) -> Fill {
+        for _ in 0..max {
+            if self.done || self.cur > self.end {
+                return Fill::Done;
+            }
+            self.count = self.count.wrapping_add(1);
+            if self.count.is_multiple_of(4096) {
+                if let Err(e) = it.checkpoint() {
+                    self.done = true;
+                    return Fill::Err(e);
+                }
+            }
+            out.push(Value::Int(self.cur));
+            match self.cur.checked_add(self.step) {
+                Some(n) => self.cur = n,
+                None => self.done = true,
+            }
+        }
+        Fill::More
     }
     fn collect_check(&self) -> Result<()> {
         if !self.done
@@ -866,7 +1037,21 @@ impl Interpreter {
                 chunk.push(a);
             }
             let start = chunk.len();
-            while chunk.len() - start < 4096 {
+            if src.pure() {
+                // par lots : aucun effet observable produit d'avance
+                let end = src.fill(self, &mut chunk, 4096);
+                if let Some((f, sp)) = &field {
+                    for v in &mut chunk[start..] {
+                        *v = v.get(f).map_err(|e| e.with_span(*sp))?;
+                    }
+                }
+                match end {
+                    Fill::More => {}
+                    Fill::Done => done = true,
+                    Fill::Err(e) => return Err(e),
+                }
+            }
+            while !src.pure() && chunk.len() - start < 4096 {
                 match src.next(self) {
                     Some(v) => {
                         let v = v?;

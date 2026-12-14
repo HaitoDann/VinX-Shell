@@ -101,7 +101,11 @@ Pipelines en flux
   Produisent un flux : range, ls --recursive, open x.csv/.tsv,
                        open fichier -> lines, ^programme -> lines
   Lisent un flux     : where, each, first, length, sum, for
-  Ont besoin de tout : sort, group-by, reverse… (ils reçoivent la liste)",
+  Ont besoin de tout : sort, group-by, reverse… (ils reçoivent la liste)
+
+  Les blocs each / where / for faits d'expressions, de let et de if sont
+  compilés en bytecode (variables numérotées, calcul entier direct) :
+  plusieurs fois plus rapides, même résultat. VXS_VM=0 les interprète.",
     ),
     (
         "syntaxe",

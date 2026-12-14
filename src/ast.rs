@@ -35,6 +35,7 @@ pub enum Stmt {
         iter: Expr,
         body: Block,
         span: Span,
+        code: Code,
     },
     /// `try { … } catch err { … }` (le `catch` est facultatif).
     Try {
@@ -103,7 +104,7 @@ pub enum Element {
     /// Une commande : builtin ou programme externe.
     Command(Command),
     /// `where <condition>` : les noms nus désignent les champs de la ligne.
-    Where { cond: Expr, span: Span },
+    Where { cond: Expr, span: Span, code: Code },
     /// Une valeur placée en tête de pipeline (`$x`, `[1, 2]`, `42`…).
     Expr(Expr),
     /// `each { … }` ou `each nom { … }` : exécute le bloc pour chaque
@@ -114,7 +115,35 @@ pub enum Element {
         parallel: Option<usize>,
         body: Block,
         span: Span,
+        code: Code,
     },
+}
+
+/// Bytecode d'un bloc (`each`, `where`, `for`), compilé à la première
+/// exécution puis gardé avec l'arbre : le script n'est compilé qu'une fois.
+/// `None` dans la cellule : bloc non compilable (interprété comme avant).
+#[derive(Default)]
+pub struct Code(pub std::sync::OnceLock<Option<std::sync::Arc<crate::interpreter::vm::Chunk>>>);
+
+impl Clone for Code {
+    fn clone(&self) -> Self {
+        Code(match self.0.get() {
+            Some(c) => std::sync::OnceLock::from(c.clone()),
+            None => std::sync::OnceLock::new(),
+        })
+    }
+}
+
+impl PartialEq for Code {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Code")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

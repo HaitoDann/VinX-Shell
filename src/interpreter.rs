@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 /// Vérifie un module (chemin, contenu) avant son chargement.
 #[path = "stream.rs"]
 pub(crate) mod stream;
+#[path = "vm.rs"]
+pub mod vm;
 use stream::Flow;
 
 pub type ModuleCheck = Box<dyn Fn(&Path, &[u8]) -> Result<()>>;
@@ -503,8 +505,19 @@ impl Interpreter {
         self.checkpoint()
     }
 
-    /// Vérifie Ctrl-C et la limite de temps.
+    /// Vérifie Ctrl-C et la limite de temps (appelée à chaque tour de
+    /// boucle : le cas courant, rien à signaler, est traité sans appel).
+    #[inline]
     fn checkpoint(&self) -> Result<()> {
+        if self.cancel.is_none() && self.deadline.is_none() && !INTERRUPTED.load(Ordering::Relaxed)
+        {
+            return Ok(());
+        }
+        self.checkpoint_slow()
+    }
+
+    #[cold]
+    fn checkpoint_slow(&self) -> Result<()> {
         if let Some(c) = &self.cancel {
             if INTERRUPTED.load(Ordering::SeqCst) {
                 c.store(true, Ordering::SeqCst);
@@ -517,7 +530,8 @@ impl Interpreter {
                 ));
             }
         }
-        if INTERRUPTED.swap(false, Ordering::SeqCst) {
+        // lecture simple d'abord : l'échange atomique ne sert qu'après Ctrl-C
+        if INTERRUPTED.load(Ordering::Relaxed) && INTERRUPTED.swap(false, Ordering::SeqCst) {
             return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
@@ -589,36 +603,7 @@ impl Interpreter {
             }
             Stmt::Assign { name, value, span } => {
                 let v = self.pipeline(value, true)?;
-                let frozen = self.frozen_scopes;
-                if let Some(i) = self.scopes.iter().rposition(|s| s.contains_key(name)) {
-                    if i < frozen {
-                        return Err(VxsError::at(
-                            ErrorKind::Name,
-                            format!("`{name}` ne peut pas être modifiée dans `each --parallel` : renvoyez plutôt une valeur depuis le bloc"),
-                            *span,
-                        ));
-                    }
-                }
-                let var = self
-                    .scopes
-                    .iter_mut()
-                    .rev()
-                    .find_map(|s| s.get_mut(name))
-                    .ok_or_else(|| {
-                        VxsError::at(
-                            ErrorKind::Name,
-                            format!("variable `{name}` inconnue (utilisez `let`)"),
-                            *span,
-                        )
-                    })?;
-                if !var.mutable {
-                    return Err(VxsError::at(
-                        ErrorKind::Name,
-                        format!("`{name}` n'est pas modifiable (déclarez-la avec `let mut`)"),
-                        *span,
-                    ));
-                }
-                var.value = v;
+                self.assign(name, v, *span)?;
             }
             Stmt::If {
                 cond,
@@ -633,12 +618,19 @@ impl Interpreter {
                 }
             }
             Stmt::For {
-                var, iter, body, ..
+                var,
+                iter,
+                body,
+                code,
+                ..
             } => {
+                let chunk = vm::cached(code, || vm::compile_body(var, body, vm::Kind::Stmts));
                 // `for x in (pipeline)` : un flux est parcouru élément par élément
                 let value = match stream::sub_pipeline(iter) {
                     Some(p) => match self.pipeline_flow(p, true)? {
-                        Flow::Stream(src) => return self.for_stream(var, src, body, iter.span),
+                        Flow::Stream(src) => {
+                            return self.for_stream(var, src, body, iter.span, chunk.as_deref())
+                        }
                         Flow::Val(v) => v,
                     },
                     None => self.expr(iter, None)?,
@@ -656,6 +648,15 @@ impl Interpreter {
                         ))
                     }
                 };
+                if let Some(c) = chunk.as_deref() {
+                    let mut frame = vm::Frame::new(c);
+                    for item in items {
+                        self.checkpoint()?;
+                        frame.slots[0] = item;
+                        self.run_chunk(c, &mut frame)?;
+                    }
+                    return Ok(());
+                }
                 // une seule portée pour toute la boucle
                 self.scopes.push(Scope::from([(
                     var.clone(),
@@ -747,17 +748,8 @@ impl Interpreter {
     }
 
     fn condition(&mut self, e: &Expr, row: Option<&Value>) -> Result<bool> {
-        match self.expr(e, row)? {
-            Value::Bool(b) => Ok(b),
-            other => Err(VxsError::at(
-                ErrorKind::Type,
-                format!(
-                    "une condition doit être un bool, reçu {}",
-                    other.type_name()
-                ),
-                e.span,
-            )),
-        }
+        let v = self.expr(e, row)?;
+        cond_value(v, e)
     }
 
     /// `capture` : la sortie du dernier élément est-elle récupérée comme
@@ -842,42 +834,60 @@ impl Interpreter {
                     }
                     Flow::Val(self.expr(e, None)?)
                 }
-                (Element::Where { cond, span }, Flow::Stream(s)) => {
+                (Element::Where { cond, span, code }, Flow::Stream(s)) => {
+                    let chunk = vm::cached(code, || vm::compile_cond(cond));
                     Flow::Stream(Box::new(stream::Where {
                         inner: s,
                         cond,
                         span: *span,
                         scope: None,
                         any: false,
+                        frame: chunk.as_deref().map(vm::Frame::new),
+                        chunk,
+                        buf: Vec::new(),
                     }))
                 }
-                (Element::Where { cond, span }, Flow::Val(v)) => {
-                    Flow::Val(self.filter(v, cond, *span)?)
+                (Element::Where { cond, span, code }, Flow::Val(v)) => {
+                    let chunk = vm::cached(code, || vm::compile_cond(cond));
+                    Flow::Val(self.filter(v, cond, *span, chunk.as_deref())?)
                 }
                 (
                     Element::Each {
                         var,
                         parallel: None,
                         body,
+                        code,
                         ..
                     },
                     Flow::Stream(s),
-                ) => Flow::Stream(Box::new(stream::Each {
-                    inner: s,
-                    var: var.as_deref().unwrap_or("it"),
-                    body,
-                    scope: None,
-                    saw: false,
-                })),
+                ) => {
+                    let var = var.as_deref().unwrap_or("it");
+                    let chunk = vm::cached(code, || vm::compile_body(var, body, vm::Kind::Value));
+                    Flow::Stream(Box::new(stream::Each {
+                        inner: s,
+                        var,
+                        body,
+                        scope: None,
+                        saw: false,
+                        frame: chunk.as_deref().map(vm::Frame::new),
+                        chunk,
+                        buf: Vec::new(),
+                    }))
+                }
                 (
                     Element::Each {
                         var,
                         parallel: None,
                         body,
-                        span,
+                        code,
+                        ..
                     },
                     Flow::Val(v),
-                ) => Flow::Val(self.each(v, var.as_deref().unwrap_or("it"), body, *span)?),
+                ) => {
+                    let var = var.as_deref().unwrap_or("it");
+                    let chunk = vm::cached(code, || vm::compile_body(var, body, vm::Kind::Value));
+                    Flow::Val(self.each(v, var, body, chunk.as_deref())?)
+                }
                 (
                     Element::Each {
                         var,
@@ -998,7 +1008,7 @@ impl Interpreter {
                         let item = items[i].lock().unwrap().take().unwrap_or(Value::Nothing);
                         let buf = SharedBuf::default();
                         w.out = Box::new(buf.clone());
-                        let r = w.each(item, var, body, Span::new(0, 0));
+                        let r = w.each(item, var, body, None);
                         if r.is_err() {
                             cancel.store(true, Ordering::SeqCst);
                         }
@@ -1058,19 +1068,40 @@ impl Interpreter {
 
     /// `each { … }` : le bloc pour chaque élément ; renvoie les résultats
     /// (la valeur de la dernière instruction), sans les `null`.
-    fn each(&mut self, input: Value, var: &str, body: &[Stmt], span: Span) -> Result<Value> {
+    fn each(
+        &mut self,
+        input: Value,
+        var: &str,
+        body: &[Stmt],
+        chunk: Option<&vm::Chunk>,
+    ) -> Result<Value> {
         let items = match input {
             Value::List(items) => items,
             Value::Nothing => vec![],
             one => vec![one],
         };
-        let _ = span;
         // une liste vide donne une liste vide (et non `nothing`), pour
         // pouvoir enchaîner `+`, `sum`, `length`… sans cas particulier
         if items.is_empty() {
             return Ok(Value::List(vec![]));
         }
         let mut out = Vec::new();
+        if let Some(c) = chunk {
+            let mut frame = vm::Frame::new(c);
+            for item in items {
+                self.checkpoint()?;
+                frame.slots[0] = item;
+                match self.run_chunk(c, &mut frame)? {
+                    Value::Nothing => {}
+                    v => out.push(v),
+                }
+            }
+            return Ok(if out.is_empty() {
+                Value::Nothing
+            } else {
+                Value::List(out)
+            });
+        }
         // une seule portée pour toute la boucle : on remplace la valeur de
         // `$it` et on oublie les `let` du tour précédent
         self.scopes.push(Scope::from([(
@@ -1113,7 +1144,13 @@ impl Interpreter {
         Ok(())
     }
 
-    fn filter(&mut self, input: Value, cond: &Expr, span: Span) -> Result<Value> {
+    fn filter(
+        &mut self,
+        input: Value,
+        cond: &Expr,
+        span: Span,
+        chunk: Option<&vm::Chunk>,
+    ) -> Result<Value> {
         let Value::List(items) = input else {
             return Err(VxsError::at(
                 ErrorKind::Type,
@@ -1122,6 +1159,19 @@ impl Interpreter {
             ));
         };
         let mut kept = Vec::new();
+        if let Some(c) = chunk {
+            let mut frame = vm::Frame::new(c);
+            for item in items {
+                frame.slots[0] = item;
+                let keep = self
+                    .run_chunk(c, &mut frame)
+                    .and_then(|v| cond_value(v, cond));
+                if keep? {
+                    kept.push(std::mem::replace(&mut frame.slots[0], Value::Nothing));
+                }
+            }
+            return Ok(Value::List(kept));
+        }
         // `$it` (et donc `.champ`) désigne l'élément : une seule portée pour
         // toute la liste, l'élément y est déplacé puis repris (aucune copie)
         self.scopes.push(Scope::from([(
@@ -1881,15 +1931,7 @@ impl Interpreter {
                 Literal::Size(s) => Value::Size(*s),
                 Literal::Duration(ms) => Value::Duration(*ms),
                 Literal::String(s) => Value::String(s.clone()),
-                Literal::Path(p) => {
-                    let mut path = self.path_from(p);
-                    // la barre finale compte pour certains programmes
-                    // (`rsync docs/` copie le contenu, `rsync docs` le dossier)
-                    if p.len() > 1 && p.ends_with(['/', '\\']) {
-                        path.push("");
-                    }
-                    Value::Path(path)
-                }
+                Literal::Path(p) => self.path_literal(p),
             },
             ExprKind::Interp(parts) => {
                 let mut s = String::new();
@@ -2054,6 +2096,52 @@ impl Interpreter {
         })
     }
 
+    /// `$nom = v` sur une variable existante et modifiable.
+    fn assign(&mut self, name: &str, v: Value, span: Span) -> Result<()> {
+        let frozen = self.frozen_scopes;
+        if let Some(i) = self.scopes.iter().rposition(|s| s.contains_key(name)) {
+            if i < frozen {
+                return Err(VxsError::at(
+                    ErrorKind::Name,
+                    format!("`{name}` ne peut pas être modifiée dans `each --parallel` : renvoyez plutôt une valeur depuis le bloc"),
+                    span,
+                ));
+            }
+        }
+        let var = self
+            .scopes
+            .iter_mut()
+            .rev()
+            .find_map(|s| s.get_mut(name))
+            .ok_or_else(|| {
+                VxsError::at(
+                    ErrorKind::Name,
+                    format!("variable `{name}` inconnue (utilisez `let`)"),
+                    span,
+                )
+            })?;
+        if !var.mutable {
+            return Err(VxsError::at(
+                ErrorKind::Name,
+                format!("`{name}` n'est pas modifiable (déclarez-la avec `let mut`)"),
+                span,
+            ));
+        }
+        var.value = v;
+        Ok(())
+    }
+
+    /// Valeur d'un chemin écrit dans le script.
+    fn path_literal(&self, p: &str) -> Value {
+        let mut path = self.path_from(p);
+        // la barre finale compte pour certains programmes
+        // (`rsync docs/` copie le contenu, `rsync docs` le dossier)
+        if p.len() > 1 && p.ends_with(['/', '\\']) {
+            path.push("");
+        }
+        Value::Path(path)
+    }
+
     fn var(&self, name: &str, span: Span) -> Result<Value> {
         self.lookup_var(name).cloned().ok_or_else(|| {
             let names = self.var_names();
@@ -2080,6 +2168,21 @@ impl Interpreter {
 }
 
 /// L'erreur attrapée par `catch err` : `{kind, message}`.
+/// Une condition doit donner un bool.
+fn cond_value(v: Value, e: &Expr) -> Result<bool> {
+    match v {
+        Value::Bool(b) => Ok(b),
+        other => Err(VxsError::at(
+            ErrorKind::Type,
+            format!(
+                "une condition doit être un bool, reçu {}",
+                other.type_name()
+            ),
+            e.span,
+        )),
+    }
+}
+
 fn error_record(e: &VxsError) -> Value {
     Value::Record(vec![
         ("kind".into(), Value::String(e.kind.label().into())),

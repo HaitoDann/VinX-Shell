@@ -361,11 +361,16 @@ src/
   parser.rs       jetons → AST (descente récursive + Pratt)
   ast.rs          structures de l'arbre
   value.rs        valeurs typées, comparaison, affichage en tableau
-  interpreter.rs  exécution tree-walking, appels externes, dry-run
+  interpreter.rs  exécution (parcours de l'arbre), appels externes, dry-run
+  vm.rs           machine virtuelle : bytecode des blocs each / where / for
   builtins.rs     commandes intégrées
   permissions.rs  needs, canonisation des chemins, vérifications
   sandbox.rs      confinement : Landlock + seccomp (Linux), Job Object (Windows)
-  stream.rs       pipelines en flux (sources et étapes paresseuses)
+  stream.rs       pipelines en flux (sources et étapes paresseuses, par lots)
+  suggest.rs      suggestions « vouliez-vous dire … ? »
+  complete.rs     complétion des champs après `.`
+  history.rs      historique structuré (commande history)
+  pager.rs        vue navigable des grands tableaux
   trash.rs        corbeille transactionnelle et vxs undo
   audit.rs        journal d'audit JSON Lines
   fsops.rs        builtins qui modifient des fichiers (mkdir, rm, cp…)
@@ -374,9 +379,35 @@ src/
   trust.rs        scripts de confiance (empreintes SHA-256)
   help.rs         textes de la commande help
   ide.rs          vxs ide (ratatui)
-editors/vscode/   extension VS Code
   main.rs         CLI et REPL (rustyline)
+editors/vscode/   extension VS Code
 ```
+
+### Exécution : arbre et bytecode
+
+Les blocs qui tournent en boucle (`each { … }`, `where …`, `for … { … }`)
+sont traduits, à leur premier passage, en bytecode pour une petite machine
+virtuelle à pile (`src/vm.rs`) :
+
+- les variables du bloc (`$it`, les `let`) deviennent des **emplacements
+  numérotés**, lus sans recherche par nom ;
+- les calculs entiers simples (`($it * $it) % 7`, `$i < 10`…) sont faits
+  directement sur des entiers machine ; au moindre cas particulier (valeur non
+  entière, dépassement, division par zéro), le code général prend le relais,
+  avec le même résultat ou le même message d'erreur ;
+- un flux sans effet de bord (`range`, `each`/`where` qui ne touchent que
+  leurs variables) circule **par lots** de 4096 éléments au lieu d'un par un.
+
+Le bytecode est gardé dans l'arbre du script : chaque bloc n'est compilé
+qu'une fois, même dans une fonction appelée des milliers de fois. Un bloc qui
+contient autre chose qu'expressions, `let`, affectations et `if` (une commande,
+un pipeline, `try`…) est simplement interprété comme avant. `VXS_VM=0`
+désactive la machine virtuelle (pour comparer).
+
+Pas de cache sur disque : analyser un script coûte ~2 µs par ligne (moins
+d'une milliseconde pour un script courant), autant que relire et vérifier un
+cache, et un fichier de cache modifiable ferait exécuter autre chose que le
+script lu (et signé par `vxs trust`).
 
 ## Limites connues
 
