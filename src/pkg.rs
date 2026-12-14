@@ -87,7 +87,7 @@ fn write_lock(project: &Path, lock: &BTreeMap<String, Locked>) -> Result<()> {
 /// `source[@version]` → (source, version, nom du module).
 pub fn parse_spec(spec: &str) -> Result<(String, Option<String>, String)> {
     // `@` après le dernier `/` : une version (les URL ssh ont `git@hôte:`)
-    let cut = spec.rfind('/').unwrap_or(0);
+    let cut = spec.rfind(['/', '\\']).unwrap_or(0);
     let (source, version) = match spec[cut..].rfind('@') {
         Some(i) => (&spec[..cut + i], Some(spec[cut + i + 1..].to_string())),
         None => (spec, None),
@@ -101,8 +101,8 @@ pub fn parse_spec(spec: &str) -> Result<(String, Option<String>, String)> {
         return Err(err(format!("source refusée : `{source}`")));
     }
     let name = source
-        .trim_end_matches('/')
-        .rsplit(['/', ':'])
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\', ':'])
         .next()
         .unwrap_or("")
         .trim_end_matches(".git")
@@ -390,6 +390,8 @@ mod tests {
             (s.as_str(), v, n.as_str()),
             ("git@github.com:ana/web.tools", None, "web-tools")
         );
+        let (_, v, n) = parse_spec(r"C:\Users\ana\vxs-salut@v1").unwrap();
+        assert_eq!((v.as_deref(), n.as_str()), (Some("v1"), "salut"));
         assert!(parse_spec("ext::sh -c touch% /tmp/x").is_err());
         assert!(parse_spec("--upload-pack=x").is_err());
         assert!(parse_spec("https://h/x@-n").is_err());
