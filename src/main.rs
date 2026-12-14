@@ -372,6 +372,9 @@ struct VxsHelper {
     files: FilenameCompleter,
     functions: Vec<String>,
     vars: Vec<String>,
+    /// Champs des variables (`$var.` + Tab) et dossier courant (en-têtes CSV).
+    var_fields: std::collections::HashMap<String, Vec<String>>,
+    cwd: PathBuf,
 }
 
 /// Options connues d'une commande intégrée, tirées de son aide.
@@ -433,6 +436,12 @@ impl Completer for VxsHelper {
             .rfind(|c: char| c.is_whitespace() || "|;{(".contains(c))
             .map_or(0, |i| i + 1);
         let word = &before[start..];
+        // `.champ` ou `$var.champ` : champs connus de la valeur en cours
+        if let Some((at, c)) = vxs::complete::complete_field(before, &self.var_fields, &self.cwd) {
+            if !c.is_empty() {
+                return Ok((at, pairs(c)));
+            }
+        }
         let prev = before[..start].trim_end();
         let command_pos = prev.is_empty()
             || prev.ends_with(['|', ';', '{', '('])
@@ -529,7 +538,12 @@ fn repl(mut it: Interpreter) -> ExitCode {
         files: FilenameCompleter::new(),
         vars: Vec::new(),
         functions: vec![],
+        var_fields: Default::default(),
+        cwd: it.cwd.clone(),
     }));
+    // grands tableaux : vue navigable (VXS_PAGER=0 pour la désactiver)
+    it.pager = true;
+    let structured = vxs::history::path();
     let hist = history_path();
     if let Some(h) = &hist {
         let _ = rl.load_history(h);
@@ -547,6 +561,8 @@ fn repl(mut it: Interpreter) -> ExitCode {
     if let Some(h) = rl.helper_mut() {
         h.functions = it.function_names();
         h.vars = it.var_names();
+        h.var_fields = it.var_fields();
+        h.cwd = it.cwd.clone();
     }
     println!(
         "VXS {} — `help` pour l'aide, `exit` ou Ctrl-D pour quitter.",
@@ -564,6 +580,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 }
                 vxs::interpreter::INTERRUPTED.store(false, std::sync::atomic::Ordering::SeqCst);
                 let started = std::time::Instant::now();
+                let started_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64());
+                let dir = it.cwd.clone();
                 let r = it.run_source(&line, Mode::Interactive);
                 it.last_duration_ms = started.elapsed().as_millis() as i64;
                 // chaque ligne du REPL est une exécution distincte pour `vxs undo`
@@ -573,8 +593,21 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 it.last_status = match &r {
                     Ok(()) => 0,
                     Err(e) if e.kind == ErrorKind::Interrupted => 130,
-                    Err(_) => 1,
+                    Err(e) => match e.kind {
+                        ErrorKind::Exit(c) => c as i64,
+                        _ => 1,
+                    },
                 };
+                if let Some(f) = &structured {
+                    vxs::history::record(
+                        f,
+                        line.trim(),
+                        &dir,
+                        started_at,
+                        it.last_duration_ms,
+                        it.last_status,
+                    );
+                }
                 match r {
                     Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => break,
                     Err(e) if e.kind == ErrorKind::Interrupted => eprintln!("^C interrompu"),
@@ -584,6 +617,8 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 if let Some(h) = rl.helper_mut() {
                     h.functions = it.function_names();
                     h.vars = it.var_names();
+                    h.var_fields = it.var_fields();
+                    h.cwd = it.cwd.clone();
                 }
             }
             Err(rustyline::error::ReadlineError::Interrupted) => continue,

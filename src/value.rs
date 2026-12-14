@@ -129,7 +129,11 @@ impl Value {
                     let known: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
                     VxsError::new(
                         ErrorKind::Name,
-                        format!("champ `{field}` absent (champs : {})", known.join(", ")),
+                        format!(
+                            "champ `{field}` absent (champs : {}){}",
+                            known.join(", "),
+                            crate::suggest::hint(field, &known, ".")
+                        ),
                     )
                 }),
             Value::List(items) => Ok(Value::List(
@@ -337,6 +341,15 @@ fn table_width() -> usize {
 }
 
 fn render_table(rows: &[Value]) -> String {
+    render_table_in(rows, table_width())
+}
+
+/// Tableau complet, sans masquer de colonne (vue navigable du REPL).
+pub fn render_table_wide(rows: &[Value]) -> String {
+    render_table_in(rows, usize::MAX)
+}
+
+fn render_table_in(rows: &[Value], max: usize) -> String {
     let mut cols: Vec<String> = Vec::new();
     for r in rows {
         if let Value::Record(f) = r {
@@ -368,7 +381,6 @@ fn render_table(rows: &[Value]) -> String {
         })
         .collect();
     // Dans un terminal, on garde les colonnes qui tiennent dans la largeur.
-    let max = table_width();
     let mut keep = cols.len();
     let mut used = 0;
     for (i, w) in widths.iter().enumerate() {

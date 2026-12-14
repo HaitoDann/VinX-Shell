@@ -55,6 +55,10 @@ Le dossier `editors/vscode` contient une extension sans dépendance : coloration
 
 - **Ctrl-C** interrompt la commande en cours (code de sortie 130 pour un script) sans quitter le REPL.
 - `help`, `help ls`, `help needs`, `help erreurs`… : l'aide en français.
+- **Complétion des champs** : après un `.`, Tab propose les champs connus du type produit à gauche (`ls ~ -> where .s` → `.size`, `$conf.p` → `$conf.port`, colonnes d'un `open x.csv`, champs de `disk`, `sandbox`, `history`…).
+- **Grands tableaux navigables** : un tableau plus haut que le terminal s'ouvre dans une vue défilante (↑↓/jk, PgUp/PgDn, ←→, `/` recherche, `n` suivant, `q` quitter). `VXS_PAGER=0` désactive.
+- **Historique structuré** : `history` rend un tableau {date, command, dir, duration, status} ; `history 20`, `history --here` (dossier courant), `history --failed`. Les secrets y sont masqués ; fichier `~/.local/state/vxs/history.jsonl` (ou `VXS_HISTORY_FILE`), droits 600.
+- **Suggestions** : `prnit 3` → « vouliez-vous dire `print` ? », aussi pour les variables (`$nmo` → `$nom`), les champs et `vxs check`.
 - **Fichier de configuration** `~/.config/vxs/config.vxs` (Windows : `%APPDATA%\vxs\config.vxs`), exécuté au démarrage du REPL. Il peut définir des fonctions et une invite :
 
 ```vxs

@@ -93,6 +93,8 @@ pub struct Interpreter {
     pub capture_external: bool,
     /// Journal d'audit ; `None` le désactive (tests uniquement).
     pub audit: Option<Audit>,
+    /// REPL dans un terminal : les grands tableaux s'ouvrent dans la vue navigable.
+    pub pager: bool,
     /// Corbeille transactionnelle (`vxs undo`) ; `None` : suppressions définitives.
     pub trash: Option<Arc<std::sync::Mutex<crate::trash::Trash>>>,
     /// Confine les programmes externes avec Landlock selon `policy`.
@@ -156,6 +158,7 @@ impl Interpreter {
             capture_external: false,
             audit: None,
             trash: None,
+            pager: false,
             sandbox: true,
             deadline: None,
             strict: std::env::var("VXS_STRICT").is_ok_and(|v| v == "1"),
@@ -1604,7 +1607,7 @@ impl Interpreter {
                 Err(e) => {
                     kill_all(&mut children);
                     let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                        format!("commande introuvable : `{name}`")
+                        self.not_found(name)
                     } else {
                         format!("impossible de lancer `{name}` : {e}")
                     };
@@ -1717,7 +1720,7 @@ impl Interpreter {
         }
         let mut child = self.spawn_child(&mut cmd).map_err(|e| {
             let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                format!("commande introuvable : `{name}`")
+                self.not_found(name)
             } else {
                 format!("impossible de lancer `{name}` : {e}")
             };
@@ -1838,6 +1841,25 @@ impl Interpreter {
         v.sort();
         v.dedup();
         v
+    }
+
+    /// Champs connus des variables (record ou liste de records), pour
+    /// compléter `$var.` dans le REPL.
+    pub fn var_fields(&self) -> HashMap<String, Vec<String>> {
+        let mut out = HashMap::new();
+        for s in &self.scopes {
+            for (k, v) in &s.0 {
+                if let Some(f) = crate::complete::value_fields(&v.value) {
+                    out.insert(k.clone(), f);
+                }
+            }
+        }
+        for (k, v) in &self.globals {
+            if let Some(f) = crate::complete::value_fields(v) {
+                out.entry(k.clone()).or_insert(f);
+            }
+        }
+        out
     }
 
     pub fn function_names(&self) -> Vec<String> {
@@ -2034,12 +2056,22 @@ impl Interpreter {
 
     fn var(&self, name: &str, span: Span) -> Result<Value> {
         self.lookup_var(name).cloned().ok_or_else(|| {
+            let names = self.var_names();
+            let hint = crate::suggest::hint(name, &names, "$");
             VxsError::at(
                 ErrorKind::Name,
-                format!("variable `${name}` inconnue"),
+                format!("variable `${name}` inconnue{hint}"),
                 span,
             )
         })
+    }
+
+    /// Message pour un programme introuvable, avec une suggestion.
+    pub(crate) fn not_found(&self, name: &str) -> String {
+        format!(
+            "commande introuvable : `{name}`{}",
+            crate::suggest::command_hint(name, &self.function_names())
+        )
     }
 
     pub fn cwd(&self) -> &Path {

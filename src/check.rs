@@ -456,9 +456,18 @@ impl Checker<'_> {
             }
         }
         if (self.resolve)(&c.name) == CommandKind::Unknown {
+            let known: Vec<String> = crate::builtins::all_names()
+                .map(String::from)
+                .chain(self.functions.keys().cloned())
+                .chain(self.later_functions.keys().cloned())
+                .collect();
             self.diag(
                 Severity::Warning,
-                format!("commande introuvable sur ce système : `{}`", c.name),
+                format!(
+                    "commande introuvable sur ce système : `{}`{}",
+                    c.name,
+                    crate::suggest::hint(&c.name, &known, "")
+                ),
                 c.span,
             );
         }
@@ -505,9 +514,16 @@ impl Checker<'_> {
 
     fn var_ref(&mut self, name: &str, span: Span) {
         if self.lookup(name).is_none() {
+            let known: Vec<String> = self
+                .scopes
+                .iter()
+                .flat_map(|s| s.keys().cloned())
+                .chain(["env", "args", "vxs"].map(String::from))
+                .collect();
+            let hint = crate::suggest::hint(name, &known, "$");
             self.diag(
                 Severity::Error,
-                format!("variable `${name}` inconnue"),
+                format!("variable `${name}` inconnue{hint}"),
                 span,
             );
         }

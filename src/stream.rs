@@ -71,6 +71,11 @@ impl Interpreter {
     /// pour aligner ses colonnes.
     pub(crate) fn display(&mut self, f: Flow<'_>) -> Result<()> {
         let mut s = match f {
+            Flow::Val(Value::List(rows)) if self.pager && crate::pager::wanted(&rows) => {
+                let table = crate::value::render_table_wide(&rows);
+                return crate::pager::show(&table)
+                    .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()));
+            }
             Flow::Val(v) => {
                 let text = v.render();
                 if !text.is_empty() {
@@ -1032,7 +1037,7 @@ impl Interpreter {
                 Ok(c) => c,
                 Err(e) => {
                     let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                        format!("commande introuvable : `{name}`")
+                        self.not_found(name)
                     } else {
                         format!("impossible de lancer `{name}` : {e}")
                     };
