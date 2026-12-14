@@ -94,6 +94,47 @@ pub fn command_name(file: &str) -> String {
     file.to_string()
 }
 
+/// Espace disque du volume qui contient `path` : (total, libre) en octets.
+#[cfg(target_os = "linux")]
+pub fn disk_space(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    // SAFETY : `c` est une chaîne C valide et `st` une zone mémoire réservée.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let block = st.f_frsize as u64;
+    Ok((st.f_blocks as u64 * block, st.f_bavail as u64 * block))
+}
+
+#[cfg(windows)]
+pub fn disk_space(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let (mut free, mut total, mut _all_free) = (0u64, 0u64, 0u64);
+    // SAFETY : `wide` se termine par 0 ; les pointeurs visent des u64 valides.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut _all_free) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((total, free))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn disk_space(_path: &Path) -> std::io::Result<(u64, u64)> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "non disponible sur ce système",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

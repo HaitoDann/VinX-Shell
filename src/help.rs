@@ -4,7 +4,7 @@
 pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("each", "… -> each [--parallel [n]] [nom] { … }", "Exécute le bloc pour chaque élément ($it, ou le nom choisi) ; renvoie la liste des résultats. Avec --parallel, n éléments sont traités en même temps (par défaut : un par cœur) ; affichages et résultats restent dans l'ordre, la première erreur arrête tout, et les variables extérieures ne peuvent pas être modifiées.", &["ls . -> each { print .name }", "[1, 2, 3] -> each n { $n * 2 }", "$sites -> each --parallel 4 { http get $it }"]),
     ("print", "print valeur…", "Affiche ses arguments séparés par un espace ; sans argument, affiche l'entrée du pipeline.", &["print \"Bonjour $nom\"", "ls . -> print"]),
-    ("ls", "ls [chemin] [--all]", "Liste un dossier : une liste de records {name, type, size, modified, path} ; modified est une date (heure locale). --all inclut les fichiers cachés.", &["ls ~/docs", "ls . -> where .size > 1mb"]),
+    ("ls", "ls [chemin] [--all] [--recursive]", "Liste un dossier : une liste de records {name, type, size, modified, path} ; modified est une date (heure locale). --all inclut les fichiers cachés ; --recursive parcourt les sous-dossiers (name devient le chemin relatif, les liens ne sont pas suivis).", &["ls ~/docs", "ls . -> where .size > 1mb"]),
     ("clear", "clear", "Efface l'écran (cls fait la même chose).", &["clear"]),
     ("cls", "cls", "Efface l'écran (comme clear).", &["cls"]),
     ("now", "now", "La date et l'heure actuelles. Avec une durée : now - 7d (il y a une semaine).", &["print (now)", "ls . -> where .modified > now - 1d"]),
@@ -48,6 +48,8 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("min", "… -> min [.champ]", "Plus petite valeur.", &["[4, 2, 8] -> min"]),
     ("max", "… -> max [.champ]", "Plus grande valeur.", &["ls . -> max .modified"]),
     ("prompt-info", "prompt-info", "Informations de l'invite : {user, host, dir, git, status, duration, root}. Pour écrire sa propre fonction prompt() dans config.vxs.", &["def prompt() { let p = (prompt-info); \"$p.dir > \" }"]),
+    ("exists", "exists chemin", "Vrai si le fichier ou le dossier existe. Demande read.", &["if (exists ~/.config/app.toml) { print \"configuré\" }"]),
+    ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
     ("range", "range début fin [pas]", "Liste des entiers de début à fin inclus.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
@@ -131,7 +133,8 @@ Fonctions
   copier ./a ./b --force --max 3
 Paramètre = valeur : facultatif. --nom : interrupteur (vrai s'il est donné).
 --nom: type = valeur : option avec valeur.
-Une fonction ne voit que ses paramètres, $in, $env et $args.
+Une fonction ne voit que ses paramètres, $in, $env, $args et $vxs ({version, os, dry_run, script_dir}).
+Appel d'une fonction : `ma-fonction a b`, ou `(ma-fonction a b)` dans une expression.
 Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing.",
     ),
     (

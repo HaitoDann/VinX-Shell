@@ -1,0 +1,34 @@
+# Historique des actions de Gardien, dans une base SQLite.
+# Les valeurs passent toujours en paramètres (?) : pas d'injection possible.
+
+def base() {
+    ~/.gardien/historique.db
+}
+
+# Crée la base si besoin.
+def init-historique() {
+    let _ = (sqlite (base) "CREATE TABLE IF NOT EXISTS actions (quand TEXT, action TEXT, detail TEXT, octets INTEGER, statut TEXT)")
+}
+
+# Note une action : noter "sauvegarde" "3 dossiers" 1.2gb "ok"
+def noter(action: string, detail: string, octets: size = 0kb, statut: string = "ok") {
+    init-historique
+    let quand = (now -> format-date "%Y-%m-%d %H:%M:%S")
+    let _ = (sqlite (base) "INSERT INTO actions VALUES (?, ?, ?, ?, ?)" $quand $action $detail ($octets -> into int) $statut)
+}
+
+# Les n dernières actions (liste vide si la base n'existe pas encore).
+def dernieres-actions(n: int = 5) {
+    if not (exists (base)) { return [] }
+    sqlite (base) "SELECT quand, action, detail, octets, statut FROM actions ORDER BY rowid DESC LIMIT ?" $n
+        -> each { {quand: (date .quand), action: .action, detail: .detail, taille: (.octets -> into size), statut: .statut} }
+}
+
+# La dernière sauvegarde réussie, ou null.
+def derniere-sauvegarde() {
+    if not (exists (base)) { return null }
+    let r = (sqlite (base) "SELECT quand, octets FROM actions WHERE action = 'sauvegarde' AND statut = 'ok' ORDER BY rowid DESC LIMIT 1")
+    if ($r -> length) == 0 { return null }
+    let l = ($r -> first)
+    {quand: (date $l.quand), taille: ($l.octets -> into size)}
+}

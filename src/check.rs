@@ -181,7 +181,7 @@ impl Checker<'_> {
     }
 
     fn lookup(&self, name: &str) -> Option<bool> {
-        if matches!(name, "env" | "args") {
+        if matches!(name, "env" | "args" | "vxs") {
             return Some(false);
         }
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())

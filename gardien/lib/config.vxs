@@ -1,0 +1,56 @@
+# Lecture et vérification de config.toml.
+
+# Chemin à partir d'un texte de la configuration (~ est développé).
+def chemin(p: path) {
+    $p
+}
+
+# Charge la configuration, complète les valeurs absentes, vérifie les types.
+def charger-config(fichier: path) {
+    if not (exists $fichier) {
+        print "  · $fichier introuvable : réglages par défaut"
+    }
+    let brut = (open $fichier ?) ?? {}
+    let s = $brut.sauvegarde ?? {}
+    let n = $brut.nettoyage ?? {}
+    let a = $brut.alertes ?? {}
+    let garder = ($s.garder ?? 7 -> into int)
+    if $garder < 1 {
+        error "config.toml : sauvegarde.garder doit valoir au moins 1"
+    }
+    {
+        sauvegarde: {
+            dossiers: ($s.dossiers ?? ["~/Documents"]),
+            destination: (chemin ($s.destination ?? "~/.gardien/sauvegardes")),
+            garder: $garder,
+        },
+        nettoyage: {
+            extensions: ($n.extensions_temporaires ?? ["tmp", "crdownload", "part"] -> lower),
+            temp_plus_vieux: ($n.temp_plus_vieux ?? "7d" -> into duration),
+            telechargements_plus_vieux: ($n.telechargements_plus_vieux ?? "90d" -> into duration),
+            temp: (chemin-ou-null ($n.dossier_temp ?? null)),
+        },
+        alertes: {
+            disque_plein: ($a.disque_plein ?? 90 -> into float),
+            sauvegarde_ancienne: ($a.sauvegarde_ancienne ?? "7d" -> into duration),
+        },
+    }
+}
+
+# Chemin, ou null si la valeur est absente.
+def chemin-ou-null(p: any) {
+    if $p == null { null } else { chemin $p }
+}
+
+# Dossier des Téléchargements (anglais ou français), ou null.
+def dossier-telechargements() {
+    for d in [~/Downloads, ~/Téléchargements] {
+        if (exists $d) { return $d }
+    }
+    null
+}
+
+# Dossier temporaire du système.
+def dossier-temp() {
+    if $vxs.os == "windows" { ~/AppData/Local/Temp } else { /tmp }
+}

@@ -5,7 +5,7 @@
 use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::interpreter::Interpreter;
 use crate::value::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Argument déjà évalué.
@@ -178,7 +178,7 @@ fn clear(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> 
 
 /// `ls [chemin] [--all]` : liste de records {name, type, size, modified, path}.
 fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
-    let (vals, flags) = split("ls", args, &["all"])?;
+    let (vals, flags) = split("ls", args, &["all", "recursive"])?;
     max_args("ls", &vals, 1)?;
     let dir = match vals.first() {
         Some((v, s)) => to_path(it, v, *s)?,
@@ -186,19 +186,49 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     };
     it.check_read(&dir)?;
     let all = flags.iter().any(|f| f == "all");
-    let entries = std::fs::read_dir(&dir)
-        .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display())))?;
+    let recursive = flags.iter().any(|f| f == "recursive");
     let mut rows = Vec::new();
+    list_dir(it, &dir, "", all, recursive, &mut rows)?;
+    rows.sort_by(|a, b| {
+        a.get("name")
+            .unwrap()
+            .compare(&b.get("name").unwrap())
+            .unwrap()
+    });
+    Ok(Value::List(rows))
+}
+
+/// Contenu d'un dossier. Avec `recursive`, les sous-dossiers sont parcourus
+/// (sans suivre les liens) et `name` est le chemin relatif (`a/b.txt`) ;
+/// un sous-dossier illisible est ignoré.
+fn list_dir(
+    it: &Interpreter,
+    dir: &Path,
+    prefix: &str,
+    all: bool,
+    recursive: bool,
+    rows: &mut Vec<Value>,
+) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) if !prefix.is_empty() => return Ok(()),
+        Err(e) => {
+            return Err(VxsError::new(
+                ErrorKind::Io,
+                format!("{} : {e}", dir.display()),
+            ))
+        }
+    };
     for entry in entries {
-        let entry = entry.map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+        it.check_interrupt()?;
+        let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
         if !all && name.starts_with('.') {
             continue;
         }
-        let meta = entry
-            .path()
-            .symlink_metadata()
-            .map_err(|e| VxsError::new(ErrorKind::Io, e.to_string()))?;
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
         let kind = if meta.is_dir() {
             "dir"
         } else if meta.file_type().is_symlink() {
@@ -211,21 +241,19 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs() as i64);
+        let shown = format!("{prefix}{name}");
         rows.push(Value::Record(vec![
-            ("name".into(), Value::String(name)),
+            ("name".into(), Value::String(shown.clone())),
             ("type".into(), Value::String(kind.into())),
             ("size".into(), Value::Size(meta.len())),
             ("modified".into(), Value::Date(modified)),
             ("path".into(), Value::Path(entry.path())),
         ]));
+        if recursive && kind == "dir" {
+            list_dir(it, &entry.path(), &format!("{shown}/"), all, true, rows)?;
+        }
     }
-    rows.sort_by(|a, b| {
-        a.get("name")
-            .unwrap()
-            .compare(&b.get("name").unwrap())
-            .unwrap()
-    });
-    Ok(Value::List(rows))
+    Ok(())
 }
 
 fn cd(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {

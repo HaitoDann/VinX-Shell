@@ -1,0 +1,42 @@
+# Gardien : l'assistant d'entretien de votre ordinateur.
+#
+#   etat        tableau de bord : disque, sauvegardes, nettoyage, alertes
+#   sauver      sauvegarde les dossiers de config.toml (--liste : les voir)
+#   nettoyer    supprime les fichiers inutiles, après confirmation
+#               (--telechargements : aussi les vieux téléchargements ;
+#                --oui : sans confirmation)
+#   historique  les dernières actions
+#
+# Essayez toujours d'abord : vxs --dry-run gardien.vxs nettoyer
+
+# Ce que Gardien peut toucher, et rien d'autre. Si vous sauvegardez
+# ailleurs que dans ~/.gardien, ajoutez le dossier sur la ligne write.
+needs {
+    read    ~, /tmp, ./config.toml
+    write   ~/.gardien, ~/Downloads, ~/Téléchargements, ~/AppData/Local/Temp, /tmp
+    time    2h
+}
+
+use ./lib/config.vxs
+use ./lib/affichage.vxs
+use ./lib/historique.vxs
+use ./lib/sauvegarde.vxs
+use ./lib/nettoyage.vxs
+use ./lib/etat.vxs
+
+def main(commande: string = "etat", --liste, --telechargements, --oui, --nombre: int = 10) {
+    let config = (charger-config ./config.toml)
+    if $commande == "etat" {
+        etat $config
+    } else if $commande == "sauver" {
+        if $liste { afficher-sauvegardes $config } else { sauver $config }
+    } else if $commande == "nettoyer" {
+        nettoyer $config $telechargements $oui
+    } else if $commande == "historique" {
+        titre "Historique"
+        let a = (dernieres-actions $nombre)
+        if ($a -> length) == 0 { print "  aucune action pour l'instant" } else { $a }
+    } else {
+        error "commande inconnue `$commande` : etat, sauver, nettoyer ou historique (gardien.vxs --help)"
+    }
+}

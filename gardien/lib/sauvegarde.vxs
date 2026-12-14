@@ -1,0 +1,91 @@
+# Sauvegardes : un dossier daté par sauvegarde, un .zip par dossier sauvé.
+#   ~/.gardien/sauvegardes/2026-12-14_0930/Documents.zip
+
+use ./affichage.vxs
+use ./historique.vxs
+
+# Les sauvegardes existantes, de la plus récente à la plus ancienne.
+def lister-sauvegardes(destination: path) {
+    if not (exists $destination) { return [] }
+    ls $destination
+        -> where .type == "dir" and (.name -> matches '^\d{4}-\d\d-\d\d_\d{4}$')
+        -> each {
+            let contenu = (ls .path -> where (.name -> ends-with ".zip"))
+            {
+                nom: .name,
+                date: (.name -> replace "_" " " -> replace '(\d\d)(\d\d)$' '$1:$2' --regex -> date),
+                dossiers: ($contenu -> length),
+                taille: ($contenu -> sum .size),
+                chemin: .path,
+            }
+        }
+        -> sort .nom --desc
+}
+
+# Fait une sauvegarde de tous les dossiers configurés.
+def sauver(config: record) {
+    let c = $config.sauvegarde
+    let nom = (now -> format-date "%Y-%m-%d_%H%M")
+    let cible = ($c.destination + $nom)
+    if (exists $cible) {
+        error "une sauvegarde $nom existe déjà : attendez une minute avant d'en refaire une"
+    }
+    titre "Sauvegarde $nom"
+    mkdir $cible --parents
+    let mut sauves = 0
+    let mut absents = []
+    for d in $c.dossiers {
+        let source = (chemin $d)
+        if not (exists $source) {
+            absents = $absents + [$d]
+        } else {
+            let nom_zip = ($source -> into string -> split "/" -> last -> split "\\" -> last)
+            print "  ▸ $d"
+            archive create ($cible + "${nom_zip}.zip") $source
+            sauves = $sauves + 1
+        }
+    }
+    for d in $absents {
+        print "  · $d n'existe pas : ignoré"
+    }
+    if $sauves == 0 {
+        noter "sauvegarde" "aucun dossier trouvé" 0kb "échec"
+        error "aucun dossier à sauvegarder n'existe : vérifiez config.toml"
+    }
+    # en simulation, rien n'a été écrit : pas de taille à mesurer
+    let mut taille = 0kb
+    if not $vxs.dry_run { taille = (ls $cible -> sum .size) }
+    noter "sauvegarde" "$sauves dossiers dans $nom" $taille
+    if $vxs.dry_run {
+        print "  (simulation) $sauves dossiers seraient sauvegardés"
+    } else {
+        print "  ✓ $sauves dossiers sauvegardés ($taille)"
+    }
+    rotation $c.destination $c.garder
+}
+
+# Garde les `garder` sauvegardes les plus récentes, supprime les autres.
+def rotation(destination: path, garder: int) {
+    let toutes = (lister-sauvegardes $destination)
+    let anciennes = ($toutes -> skip $garder)
+    if ($anciennes -> length) == 0 { return }
+    for s in $anciennes {
+        rm $s.chemin --recursive
+        let nom = $s.nom
+        print "  − ancienne sauvegarde supprimée : $nom"
+    }
+    let n = ($anciennes -> length)
+    noter "rotation" "$n anciennes sauvegardes supprimées" ($anciennes -> sum .taille)
+}
+
+# Affiche la liste des sauvegardes.
+def afficher-sauvegardes(config: record) {
+    let toutes = (lister-sauvegardes $config.sauvegarde.destination)
+    let dest = $config.sauvegarde.destination
+    titre "Sauvegardes ($dest)"
+    if ($toutes -> length) == 0 {
+        print "  aucune sauvegarde pour l'instant : lancez `gardien sauver`"
+        return
+    }
+    $toutes -> each { {sauvegarde: (date-courte .date), age: (depuis .date), dossiers: .dossiers, taille: .taille} }
+}

@@ -1,0 +1,86 @@
+# Nettoyage : trouve les fichiers inutiles, montre ce qui serait supprimé,
+# demande confirmation, puis supprime en notant tout dans l'historique.
+#
+# Règles :
+#   temporaires   fichiers .tmp, .crdownload… des Téléchargements (tout âge)
+#   temp système  fichiers du dossier temporaire plus vieux que temp_plus_vieux
+#   anciens       (avec --telechargements) fichiers des Téléchargements plus
+#                 vieux que telechargements_plus_vieux
+
+use ./affichage.vxs
+use ./historique.vxs
+use ./config.vxs
+
+# Les fichiers à supprimer : liste de {regle, nom, taille, modifie, chemin}.
+def candidats(config: record, telechargements: bool = false) {
+    let n = $config.nettoyage
+    let mut trouves = []
+    let dl = (dossier-telechargements)
+    if $dl != null {
+        let fichiers = (ls $dl --recursive -> where .type == "file")
+        trouves = $trouves + ($fichiers
+            -> where ($n.extensions -> contains (.name -> split "." -> last -> lower))
+            -> each { {regle: "temporaires", nom: .name, taille: .size, modifie: .modified, chemin: .path} })
+        if $telechargements {
+            trouves = $trouves + ($fichiers
+                -> where (now - .modified) > $n.telechargements_plus_vieux
+                -> where not ($n.extensions -> contains (.name -> split "." -> last -> lower))
+                -> each { {regle: "anciens", nom: .name, taille: .size, modifie: .modified, chemin: .path} })
+        }
+    }
+    let tmp = $n.temp ?? (dossier-temp)
+    if (exists $tmp) {
+        trouves = $trouves + (ls $tmp --recursive
+            -> where .type == "file" and (now - .modified) > $n.temp_plus_vieux
+            -> each { {regle: "temp système", nom: .name, taille: .size, modifie: .modified, chemin: .path} })
+    }
+    # un même fichier peut relever de deux règles : on ne le compte qu'une fois
+    $trouves -> uniq .chemin
+}
+
+# Résumé par règle : {regle, fichiers, taille}.
+def resume-nettoyage(trouves: list) {
+    $trouves -> group-by .regle -> each { {regle: .group, fichiers: .count, taille: (.items -> sum .taille)} }
+}
+
+def nettoyer(config: record, telechargements: bool = false, oui: bool = false) {
+    titre "Nettoyage"
+    let trouves = (candidats $config $telechargements)
+    let total = ($trouves -> sum .taille)
+    let nombre = ($trouves -> length)
+    if $nombre == 0 {
+        print "  ✓ rien à nettoyer"
+        return
+    }
+    resume-nettoyage $trouves
+    print ""
+    print "Les 10 plus gros :"
+    $trouves -> sort .taille --desc -> first 10 -> select .regle .nom .taille
+    print ""
+    # en simulation, on montre tout sans rien demander
+    if not $vxs.dry_run and not $oui {
+        if not (confirm "Supprimer ces $nombre fichiers ($total) ?") {
+            print "  rien n'a été supprimé"
+            return
+        }
+    }
+    let mut supprimes = 0
+    let mut liberes = 0kb
+    let mut echecs = 0
+    for f in $trouves {
+        try {
+            rm $f.chemin
+            supprimes = $supprimes + 1
+            liberes = $liberes + $f.taille
+        } catch e {
+            # fichier ouvert par un programme, ou appartenant à un autre utilisateur
+            echecs = $echecs + 1
+        }
+    }
+    if $vxs.dry_run { return }
+    noter "nettoyage" "$supprimes fichiers supprimés, $echecs impossibles" $liberes
+    print "  ✓ $supprimes fichiers supprimés, $liberes libérés"
+    if $echecs > 0 {
+        print "  · $echecs fichiers n'ont pas pu être supprimés (en cours d'utilisation ou protégés)"
+    }
+}

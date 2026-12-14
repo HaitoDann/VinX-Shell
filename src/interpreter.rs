@@ -106,6 +106,8 @@ pub struct Interpreter {
     loading: Vec<PathBuf>,
     /// Fichier d'où vient chaque fonction importée.
     fn_origin: HashMap<String, PathBuf>,
+    /// Source des modules chargés (pour situer leurs erreurs).
+    module_src: HashMap<PathBuf, String>,
     /// Résultat de la dernière commande du REPL (0 = réussie) et sa durée.
     pub last_status: i64,
     pub last_duration_ms: i64,
@@ -156,6 +158,7 @@ impl Interpreter {
             loaded: HashSet::new(),
             loading: Vec::new(),
             fn_origin: HashMap::new(),
+            module_src: HashMap::new(),
             cancel: None,
             last_status: 0,
             last_duration_ms: 0,
@@ -379,6 +382,7 @@ impl Interpreter {
             check(&p, &bytes).map_err(|e| e.with_span(span))?;
         }
         let src = String::from_utf8_lossy(&bytes).into_owned();
+        self.module_src.insert(key.clone(), src.clone());
         let shown = p.display().to_string();
         let in_module = |e: VxsError| VxsError {
             message: format!("dans le module :\n{}", e.render(&src, &shown)),
@@ -459,6 +463,29 @@ impl Interpreter {
             .map(|(k, v)| (k, Value::String(v)))
             .collect();
         self.globals.insert("env".into(), Value::Record(env));
+        // `$vxs` : pour qu'un script s'adapte (système, simulation)
+        let os = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "linux") {
+            "linux"
+        } else {
+            "autre"
+        };
+        self.globals.insert(
+            "vxs".into(),
+            Value::Record(vec![
+                (
+                    "version".into(),
+                    Value::String(env!("CARGO_PKG_VERSION").into()),
+                ),
+                ("os".into(), Value::String(os.into())),
+                ("dry_run".into(), Value::Bool(self.dry_run)),
+                (
+                    "script_dir".into(),
+                    self.script_dir.clone().map_or(Value::Nothing, Value::Path),
+                ),
+            ]),
+        );
     }
 
     /// Vérifie Ctrl-C et la limite de temps (pour les builtins qui attendent).
@@ -936,10 +963,7 @@ impl Interpreter {
                 for s in rest {
                     self.stmt(s)?;
                 }
-                match last {
-                    Stmt::Pipeline(p) => self.pipeline(p, true),
-                    s => self.stmt(s).map(|_| Value::Nothing),
-                }
+                self.last_value(last)
             })();
             self.scopes.pop();
             match r? {
@@ -1089,10 +1113,12 @@ impl Interpreter {
                 pos.next()
             };
             let v = match (given, &p.default) {
-                (Some((v, s)), _) => coerce(p, v).map_err(|e| e.with_span(s))?,
+                (Some((v, s)), _) => {
+                    coerce(p, self.expand_path_arg(p, v)).map_err(|e| e.with_span(s))?
+                }
                 (None, Some(d)) => {
                     let v = self.expr(d, None)?;
-                    coerce(p, v).map_err(|e| e.with_span(d.span))?
+                    coerce(p, self.expand_path_arg(p, v)).map_err(|e| e.with_span(d.span))?
                 }
                 (None, None) if p.is_switch() => Value::Bool(false),
                 (None, None) => Value::Nothing,
@@ -1118,6 +1144,27 @@ impl Interpreter {
         let r = self.body_value(&f.body);
         self.depth -= 1;
         self.scopes = saved;
+        // erreur dans une fonction d'un module : la position est dans le
+        // module ; on la montre, puis l'erreur pointe sur l'appel
+        let r = match r {
+            Err(e) if !e.kind.is_control() && e.span.is_some() => match self
+                .fn_origin
+                .get(&f.name)
+                .and_then(|m| self.module_src.get(m).map(|src| (m, src)))
+            {
+                Some((m, src)) => {
+                    let shown = e.render(src, &m.display().to_string());
+                    let location = shown.split_once('\n').map_or("", |(_, rest)| rest);
+                    Err(VxsError {
+                        message: format!("{}\n{location}", e.message),
+                        span: Some(span),
+                        ..e
+                    })
+                }
+                None => Err(e),
+            },
+            r => r,
+        };
         match r {
             Err(e) if e.kind == ErrorKind::Return => {
                 Ok(e.payload.map(|b| *b).unwrap_or(Value::Nothing))
@@ -1133,13 +1180,49 @@ impl Interpreter {
             return Ok(Value::Nothing);
         };
         self.block(init)?;
+        self.last_value(last)
+    }
+
+    /// Valeur de la dernière instruction d'un bloc. Un `if` final donne la
+    /// valeur de la branche exécutée : `def signe(x: int) { if $x < 0 { "-" } else { "+" } }`.
+    fn last_value(&mut self, last: &Stmt) -> Result<Value> {
         match last {
             Stmt::Pipeline(p) => self.pipeline(p, true),
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let branch = if self.condition(cond, None)? {
+                    Some(then)
+                } else {
+                    otherwise.as_ref()
+                };
+                match branch {
+                    Some(b) => {
+                        self.scopes.push(Scope::new());
+                        let r = self.body_value(b);
+                        self.scopes.pop();
+                        r
+                    }
+                    None => Ok(Value::Nothing),
+                }
+            }
             s => self.stmt(s).map(|_| Value::Nothing),
         }
     }
 
     // ---- vérifications de permission (les refus sont journalisés) ----
+
+    /// Un texte passé à un paramètre `path` devient un chemin comme s'il
+    /// était écrit dans le script (`~` développé, relatif au dossier courant).
+    fn expand_path_arg(&self, p: &Param, v: Value) -> Value {
+        match (p.ty.as_deref(), v) {
+            (Some("path"), Value::String(s)) => Value::Path(self.path_from(&s)),
+            (_, v) => v,
+        }
+    }
 
     pub fn denied(&mut self, r: Result<()>) -> Result<()> {
         if let Err(e) = &r {

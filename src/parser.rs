@@ -230,6 +230,29 @@ impl Parser {
         }
         &self.tokens[i].kind
     }
+    /// Nom de fonction : comme un identifiant, avec des tirets possibles
+    /// à l'intérieur, comme les commandes intégrées (`format-date`).
+    fn fn_name(&mut self) -> Result<(String, Span)> {
+        match self.kind().clone() {
+            TokenKind::Word(w)
+                if w.chars()
+                    .next()
+                    .is_some_and(|c| c.is_alphabetic() || c == '_')
+                    && !w.ends_with('-')
+                    && !w.contains("--")
+                    && w.chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+                    && !KEYWORDS.contains(&w.as_str()) =>
+            {
+                Ok((w, self.next().span))
+            }
+            _ => self.err(format!(
+                "nom de fonction attendu, trouvé {}",
+                self.describe()
+            )),
+        }
+    }
+
     fn ident(&mut self, what: &str) -> Result<(String, Span)> {
         match self.kind().clone() {
             TokenKind::Word(w)
@@ -341,7 +364,7 @@ impl Parser {
         }
         if self.is_word("def") {
             self.next();
-            let (name, _) = self.ident("nom de fonction")?;
+            let (name, _) = self.fn_name()?;
             if crate::builtins::lookup(&name).is_some() {
                 return Err(VxsError::at(
                     ErrorKind::Syntax,

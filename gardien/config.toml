@@ -1,0 +1,27 @@
+# Configuration de Gardien.
+# Les chemins peuvent commencer par ~ (votre dossier personnel).
+
+[sauvegarde]
+# Dossiers à sauvegarder (un .zip par dossier, dans un dossier daté).
+dossiers = ["~/Documents", "~/Bureau", "~/Desktop"]
+# Où ranger les sauvegardes. Si vous changez ce dossier, ajoutez-le aussi
+# dans le bloc needs de gardien.vxs (ligne write) : sinon VXS refusera.
+destination = "~/.gardien/sauvegardes"
+# Nombre de sauvegardes à garder (les plus anciennes sont supprimées).
+garder = 7
+
+[nettoyage]
+# Extensions de fichiers temporaires, supprimés dans les Téléchargements.
+extensions_temporaires = ["tmp", "temp", "crdownload", "part", "partial"]
+# Fichiers du dossier temporaire du système plus vieux que :
+temp_plus_vieux = "7d"
+# Dossier temporaire (par défaut : ~/AppData/Local/Temp sous Windows, /tmp sous Linux).
+# dossier_temp = "~/AppData/Local/Temp"
+# Avec --telechargements : fichiers des Téléchargements plus vieux que :
+telechargements_plus_vieux = "90d"
+
+[alertes]
+# Alerte si le disque est rempli à plus de (en %) :
+disque_plein = 90
+# Alerte si la dernière sauvegarde a plus de :
+sauvegarde_ancienne = "7d"

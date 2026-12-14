@@ -1,0 +1,72 @@
+# Tableau de bord : disque, sauvegardes, nettoyage, dernières actions, alertes.
+
+use ./affichage.vxs
+use ./historique.vxs
+use ./sauvegarde.vxs
+use ./nettoyage.vxs
+
+def etat(config: record) {
+    let p = (prompt-info)
+    let user = $p.user
+    let host = $p.host
+    let quand = (now -> format-date "%d/%m/%Y %H:%M")
+    print "Gardien · $user@$host · $quand"
+    let mut alertes = []
+
+    # Disque
+    let d = (disk ~)
+    let pct = $d.percent
+    let libre = $d.free
+    let seuil = $config.alertes.disque_plein
+    let ok_disque = $pct < $seuil
+    if not $ok_disque { alertes = $alertes + ["disque rempli à $pct % (seuil $seuil %)"] }
+    let b = (barre $pct)
+    let pd = (pastille $ok_disque)
+    titre "Disque"
+    print "  $pd $b $pct %   $libre libres"
+
+    # Sauvegardes
+    titre "Sauvegardes"
+    let derniere = (derniere-sauvegarde)
+    let toutes = (lister-sauvegardes $config.sauvegarde.destination)
+    let nb = ($toutes -> length)
+    let total = ($toutes -> sum .taille)
+    if $derniere == null {
+        alertes = $alertes + ["aucune sauvegarde : lancez `gardien sauver`"]
+        print "  ⚠ aucune sauvegarde"
+    } else {
+        let age = (depuis $derniere.quand)
+        let le = (date-courte $derniere.quand)
+        let t = $derniere.taille
+        let ok = (now - $derniere.quand) < $config.alertes.sauvegarde_ancienne
+        if not $ok { alertes = $alertes + ["dernière sauvegarde $age"] }
+        let ps = (pastille $ok)
+        print "  $ps dernière : $age ($le, $t)"
+    }
+    if $nb > 0 { print "    $nb sauvegardes gardées, $total au total" }
+
+    # Nettoyage
+    titre "À nettoyer"
+    let trouves = (candidats $config)
+    if ($trouves -> length) == 0 {
+        print "  ✓ rien à nettoyer"
+    } else {
+        resume-nettoyage $trouves
+        print "  → `gardien nettoyer` (essayez d'abord avec vxs --dry-run)"
+    }
+
+    # Historique
+    let actions = (dernieres-actions 5)
+    if ($actions -> length) > 0 {
+        titre "Dernières actions"
+        $actions -> each { {quand: (date-courte .quand), action: .action, detail: .detail, taille: .taille, statut: .statut} }
+    }
+
+    # Alertes
+    titre "Alertes"
+    if ($alertes -> length) == 0 {
+        print "  ✓ tout va bien"
+    } else {
+        for a in $alertes { print "  ⚠ $a" }
+    }
+}

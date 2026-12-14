@@ -18,6 +18,8 @@ use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const NAMES: &[&str] = &[
+    "exists",
+    "disk",
     "prompt-info",
     "http",
     "sqlite",
@@ -31,6 +33,8 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
     Some(match name {
         "http" => http,
         "prompt-info" => prompt_info,
+        "exists" => exists,
+        "disk" => disk,
         "sqlite" => sqlite,
         "archive" => archive,
         "input" => input,
@@ -900,6 +904,42 @@ fn prompt_info(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<V
     let (vals, _) = split("prompt-info", args, &[])?;
     max_args("prompt-info", &vals, 0)?;
     Ok(crate::prompt::info(it).to_value())
+}
+
+/// `exists chemin` : vrai si le fichier ou le dossier existe.
+fn exists(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("exists", args, &[])?;
+    let [(v, s)] = vals.as_slice() else {
+        return Err(usage("exists chemin"));
+    };
+    let p = to_path(it, v, *s)?;
+    it.check_read(&p)?;
+    Ok(Value::Bool(std::fs::symlink_metadata(&p).is_ok()))
+}
+
+/// `disk [chemin]` : {total, free, used, percent} du disque qui contient le chemin.
+fn disk(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("disk", args, &[])?;
+    max_args("disk", &vals, 1)?;
+    let p = match vals.first() {
+        Some((v, s)) => to_path(it, v, *s)?,
+        None => it.cwd.clone(),
+    };
+    it.check_read(&p)?;
+    let (total, free) = crate::platform::disk_space(&p)
+        .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", p.display())))?;
+    let used = total.saturating_sub(free);
+    let percent = if total == 0 {
+        0.0
+    } else {
+        (used as f64 * 1000.0 / total as f64).round() / 10.0
+    };
+    Ok(Value::Record(vec![
+        ("total".into(), Value::Size(total)),
+        ("free".into(), Value::Size(free)),
+        ("used".into(), Value::Size(used)),
+        ("percent".into(), Value::Float(percent)),
+    ]))
 }
 
 #[cfg(test)]
