@@ -733,6 +733,10 @@ impl Interpreter {
     /// `capture` : la sortie du dernier élément est-elle récupérée comme
     /// valeur (vrai dans `let` ou `( … )`) ou affichée directement ?
     pub fn pipeline(&mut self, p: &Pipeline, capture: bool) -> Result<Value> {
+        // une simple expression (corps de `each`, `(a + b)`…) : directement
+        if let ([Element::Expr(e)], false) = (p.elements.as_slice(), p.optional) {
+            return self.expr(e, None);
+        }
         let r = self.pipeline_inner(p, capture);
         match r {
             Err(e) if p.optional && !e.kind.is_control() => Ok(Value::Nothing),
@@ -955,15 +959,31 @@ impl Interpreter {
             return Ok(Value::List(vec![]));
         }
         let mut out = Vec::new();
+        // une seule portée pour toute la boucle : on remplace la valeur de
+        // `$it` et on oublie les `let` du tour précédent
+        self.scopes.push(Scope::from([(
+            var.to_string(),
+            Var {
+                value: Value::Nothing,
+                mutable: false,
+            },
+        )]));
+        let r = self.each_items(items, body, &mut out);
+        self.scopes.pop();
+        r?;
+        Ok(if out.is_empty() {
+            Value::Nothing
+        } else {
+            Value::List(out)
+        })
+    }
+
+    fn each_items(&mut self, items: Vec<Value>, body: &[Stmt], out: &mut Vec<Value>) -> Result<()> {
         for item in items {
             self.checkpoint()?;
-            self.scopes.push(Scope::from([(
-                var.to_string(),
-                Var {
-                    value: item,
-                    mutable: false,
-                },
-            )]));
+            let scope = self.scopes.last_mut().unwrap();
+            scope.0.truncate(1);
+            scope.0[0].1.value = item;
             let r = (|| -> Result<Value> {
                 let Some((last, rest)) = body.split_last() else {
                     return Ok(Value::Nothing);
@@ -973,17 +993,12 @@ impl Interpreter {
                 }
                 self.last_value(last)
             })();
-            self.scopes.pop();
             match r? {
                 Value::Nothing => {}
                 v => out.push(v),
             }
         }
-        Ok(if out.is_empty() {
-            Value::Nothing
-        } else {
-            Value::List(out)
-        })
+        Ok(())
     }
 
     fn filter(&mut self, input: Value, cond: &Expr, span: Span) -> Result<Value> {
@@ -1821,9 +1836,39 @@ impl Interpreter {
                     }
                     _ => {
                         let rv = self.expr(r, row)?;
+                        // cas le plus fréquent (boucles, compteurs) : deux entiers
+                        if let (Value::Int(a), Value::Int(b)) = (&lv, &rv) {
+                            let (a, b) = (*a, *b);
+                            let fast = match op {
+                                BinOp::Add => a.checked_add(b).map(Value::Int),
+                                BinOp::Sub => a.checked_sub(b).map(Value::Int),
+                                BinOp::Mul => a.checked_mul(b).map(Value::Int),
+                                BinOp::Lt => Some(Value::Bool(a < b)),
+                                BinOp::Le => Some(Value::Bool(a <= b)),
+                                BinOp::Gt => Some(Value::Bool(a > b)),
+                                BinOp::Ge => Some(Value::Bool(a >= b)),
+                                BinOp::Eq => Some(Value::Bool(a == b)),
+                                BinOp::Ne => Some(Value::Bool(a != b)),
+                                _ => None,
+                            };
+                            if let Some(v) = fast {
+                                return Ok(v);
+                            }
+                        }
                         binary(*op, lv, rv).map_err(at)?
                     }
                 }
+            }
+            // `(expr)` seul : pas de pipeline à monter
+            ExprKind::Sub(p)
+                if !p.optional
+                    && p.elements.len() == 1
+                    && matches!(p.elements[0], Element::Expr(_)) =>
+            {
+                let Element::Expr(inner) = &p.elements[0] else {
+                    unreachable!()
+                };
+                self.expr(inner, None)?
             }
             ExprKind::Sub(p) => {
                 self.scopes.push(Scope::new());

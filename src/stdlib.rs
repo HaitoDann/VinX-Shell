@@ -135,15 +135,20 @@ fn regex(pattern: &str, span: Span) -> Result<regex::Regex> {
 }
 
 /// Nom de champ facultatif (`sum .size`) : extrait ce champ de chaque élément.
-fn field_values(cmd: &str, items: &[Value], vals: &[(Value, Span)]) -> Result<Vec<Value>> {
+fn field_values<'a>(
+    cmd: &str,
+    items: &'a [Value],
+    vals: &[(Value, Span)],
+) -> Result<std::borrow::Cow<'a, [Value]>> {
     match vals.first() {
-        None => Ok(items.to_vec()),
+        None => Ok(std::borrow::Cow::Borrowed(items)),
         Some((Value::String(f), s)) => {
             let f = f.strip_prefix('.').unwrap_or(f);
             items
                 .iter()
                 .map(|v| v.get(f).map_err(|e| e.with_span(*s)))
-                .collect()
+                .collect::<Result<Vec<_>>>()
+                .map(std::borrow::Cow::Owned)
         }
         Some((v, s)) => Err(VxsError::at(
             ErrorKind::Type,
@@ -353,7 +358,24 @@ fn total(cmd: &str, items: &[Value]) -> Result<Value> {
             )))
         }
     };
-    for v in &items[1..] {
+    let mut rest = &items[1..];
+    // cas courant : que des entiers, sans passer par `add` à chaque fois
+    if let Value::Int(mut t) = acc {
+        let n = rest
+            .iter()
+            .position(|v| !matches!(v, Value::Int(_)))
+            .unwrap_or(rest.len());
+        for v in &rest[..n] {
+            if let Value::Int(x) = v {
+                t = t
+                    .checked_add(*x)
+                    .ok_or_else(|| type_err("dépassement de capacité"))?;
+            }
+        }
+        acc = Value::Int(t);
+        rest = &rest[n..];
+    }
+    for v in rest {
         acc = add(&acc, v)?;
     }
     Ok(acc)
@@ -363,7 +385,8 @@ fn total(cmd: &str, items: &[Value]) -> Result<Value> {
 fn sum(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("sum", args, &[])?;
     max_args("sum", &vals, 1)?;
-    let items = field_values("sum", &list_in("sum", input)?, &vals)?;
+    let list = list_in("sum", input)?;
+    let items = field_values("sum", &list, &vals)?;
     total("sum", &items)
 }
 
@@ -371,7 +394,8 @@ fn sum(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 fn avg(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("avg", args, &[])?;
     max_args("avg", &vals, 1)?;
-    let items = field_values("avg", &list_in("avg", input)?, &vals)?;
+    let list = list_in("avg", input)?;
+    let items = field_values("avg", &list, &vals)?;
     if items.is_empty() {
         return Ok(Value::Nothing);
     }
@@ -388,9 +412,10 @@ fn avg(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 fn extreme(cmd: &str, input: Value, args: Vec<BArg>, want: Ordering) -> Result<Value> {
     let (vals, _) = split(cmd, args, &[])?;
     max_args(cmd, &vals, 1)?;
-    let items = field_values(cmd, &list_in(cmd, input)?, &vals)?;
+    let list = list_in(cmd, input)?;
+    let items = field_values(cmd, &list, &vals)?;
     let mut best: Option<Value> = None;
-    for v in items {
+    for v in items.into_owned() {
         best = Some(match best {
             Some(b) if v.compare(&b)? != want => b,
             _ => v,
@@ -503,7 +528,7 @@ fn uniq(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("uniq", args, &[])?;
     max_args("uniq", &vals, 1)?;
     let items = list_in("uniq", input)?;
-    let keys = field_values("uniq", &items, &vals)?;
+    let keys = field_values("uniq", &items, &vals)?.into_owned();
     let mut seen: Vec<Value> = Vec::new();
     let mut out = Vec::new();
     for (item, key) in items.into_iter().zip(keys) {
@@ -555,7 +580,7 @@ fn group_by(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Valu
         return Err(usage("… -> group-by .champ"));
     }
     let items = list_in("group-by", input)?;
-    let keys = field_values("group-by", &items, &vals)?;
+    let keys = field_values("group-by", &items, &vals)?.into_owned();
     let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
     for (item, key) in items.into_iter().zip(keys) {
         match groups.iter_mut().find(|(k, _)| k.equals(&key)) {

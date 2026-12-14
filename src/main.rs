@@ -11,6 +11,10 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use vxs::audit::{default_path, Audit};
+
+// allocateur plus rapide que celui du système (VXS alloue beaucoup de petites valeurs)
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use vxs::highlight::{default_resolver, highlight, is_incomplete};
 use vxs::permissions::Policy;
 use vxs::trust::Store;
