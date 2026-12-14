@@ -29,6 +29,14 @@
 - **Corbeille transactionnelle** : `rm`, `mv`, `cp --force`, `save` sont annulables par `vxs undo`. La corbeille est privée (mode 700). Le journal d'une opération est écrit (et synchronisé sur le disque) **avant** l'opération. `undo` n'écrase jamais un fichier recréé ou modifié depuis (empreinte SHA-256).
 - **Type `secret`** : masqué (`******`) dans l'affichage, les erreurs, les simulations, le JSON et le journal d'audit. Le masquage repose sur un registre des secrets connus du processus : même un secret passé à un programme externe et réapparu dans sa sortie capturée reste masqué.
 
+## Protections ajoutées (chantier 5)
+
+- **`vxs add`** : git est lancé avec `protocol.ext.allow=never` (le transport `ext::` exécute des commandes), sans invite d'identifiants, sans sous-modules ; une source ou une version commençant par `-` est refusée (injection d'options) ; le nom du module est limité à `[a-z0-9_-]` (pas de `../`). Un module qui contient un lien symbolique est refusé. Rien n'est installé avant l'affichage des droits que le module utilisera et la confirmation.
+- **`vxs.lock`** : commit exact et empreinte SHA-256 de tous les fichiers. `vxs install` refuse un contenu différent (dépôt réécrit, étiquette déplacée) ; `vxs modules` signale un module modifié sur le disque.
+- **`vxs build`** : le script et ses modules sont lus en mémoire depuis l'exécutable, jamais extraits dans un dossier temporaire (pas de fenêtre pour les remplacer). Le programme garde `needs`, le confinement et l'audit. Comme l'exécutable entier est ce qu'on distribue, il n'est pas soumis à `vxs trust` : c'est lui qu'il faut vérifier (empreinte, signature du système).
+- **`vxs convert`** n'exécute rien ; les constructions risquées sont marquées `# DANGER` et les autres jamais devinées.
+- **`vxs check`** signale maintenant l'usage du réseau par `http` (`web hôte`, ou `net` si l'adresse est calculée).
+
 ## Vérifié et sain
 
 - Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification.
@@ -42,4 +50,6 @@
 - Les sockets Unix restent permises aux programmes confinés.
 - Un secret affiché directement par un programme externe dans le terminal (sortie non capturée) n'est pas masqué.
 - Une boucle qui fait grossir une donnée en la recopiant à chaque tour peut être très lente. `time` dans `needs` borne la durée.
+- `vxs add` fait confiance au serveur git pour le premier téléchargement : vérifiez la source (le commit et l'empreinte protègent ensuite contre les changements).
+- Les droits affichés par `vxs add` sont déduits du code (chemins et adresses écrits en clair) : un chemin calculé n'apparaît pas. Ce sont de toute façon les `needs` du script principal qui s'appliquent.
 - Cette relecture a été faite par l'auteur du code. Un audit par une personne extérieure reste nécessaire avant une diffusion large.

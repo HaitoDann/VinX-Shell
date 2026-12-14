@@ -161,6 +161,43 @@ def main(dossier: path = ., --seuil: size = 1mb, --tri) {
 
 Voir `examples/11_modules.vxs` et `examples/lib/`.
 
+### Modules installés : `vxs add`
+
+```bash
+vxs add https://github.com/ana/vxs-meteo@v1.2   # dépôt git, version facultative
+```
+
+1. Le dépôt est téléchargé dans un dossier temporaire (sans sous-modules, sans liens symboliques, sans le transport `ext::` de git).
+2. VXS affiche **les droits que le module utilisera** : le bloc `needs` déduit de son code par `vxs check` (fichiers lus et écrits, programmes lancés, sites joints par `http`). C'est le script qui l'utilise qui devra les accorder.
+3. Après confirmation (`--yes` pour ne pas demander), le module est installé dans `vxs_modules/meteo/` et `vxs.lock` note la source, la version, le **commit exact** et l'**empreinte SHA-256** de ses fichiers.
+
+Dans un script : `use meteo` (le fichier `meteo.vxs` ou `mod.vxs` du module, cherché dans `vxs_modules/` du dossier du script ou de ses parents).
+
+- `vxs install` réinstalle exactement ce que dit `vxs.lock`, et refuse si le contenu téléchargé n'a pas la même empreinte.
+- `vxs modules` liste les modules et signale ceux qui ont été modifiés sur le disque.
+- `vxs remove meteo` retire un module.
+
+Un module est un dépôt git qui contient `nom.vxs` (ou `mod.vxs`) à sa racine ; un préfixe `vxs-` dans le nom du dépôt est retiré (`vxs-meteo` → `meteo`).
+
+### Un seul exécutable : `vxs build`
+
+```bash
+vxs build range.vxs -o range       # Windows : -o range.exe
+./range ~/Téléchargements --seuil 5mb
+```
+
+L'exécutable contient VXS, le script et tous les modules qu'il importe : il fonctionne sur une machine sans VXS (même système et même architecture). Tous ses arguments vont au script (`--help` affiche l'aide de `main`). Les `needs`, le confinement, la corbeille et le journal d'audit s'appliquent comme pour `vxs range.vxs`. Le contenu est lu en mémoire, rien n'est extrait sur le disque.
+
+### Depuis bash : `vxs convert`
+
+```bash
+vxs convert sauvegarde.sh -o sauvegarde.vxs
+```
+
+Traduit les constructions courantes : variables, `echo`, `cd`, `mkdir -p`, `rm [-rf]`, `cp [-r]`, `mv`, `if [ … ]` (`-f`, `-d`, `-z`, `-n`, `=`, `-eq`, `-lt`…), `for x in a b c`, `exit`, commandes externes, tubes simples, redirections `>` et `>>`. En tête, le bloc `needs` correspondant est proposé en commentaire.
+
+Le reste n'est **jamais deviné** : `$(…)`, `$1`, `&&`, fonctions, `while`, `case`, motifs `*.log`… sont gardés en commentaire `# À TRADUIRE`, et ce qui est risqué (`curl … | sh`, `eval`, `sudo`, `rm -rf /`, `chmod 777`, `dd`…) est marqué `# DANGER`. La liste est aussi affichée, et le code de sortie vaut 1 s'il reste quelque chose à relire.
+
 ### Variables prédéfinies
 
 - `$env` : un record des variables d'environnement, par exemple `$env.HOME`.
@@ -363,6 +400,9 @@ src/
   value.rs        valeurs typées, comparaison, affichage en tableau
   interpreter.rs  exécution (parcours de l'arbre), appels externes, dry-run
   vm.rs           machine virtuelle : bytecode des blocs each / where / for
+  modules.rs      résolution de `use`, exécutables autonomes (vxs build)
+  pkg.rs          modules installés : vxs add / install / remove, vxs.lock
+  convert.rs      traduction bash → VXS (vxs convert)
   builtins.rs     commandes intégrées
   permissions.rs  needs, canonisation des chemins, vérifications
   sandbox.rs      confinement : Landlock + seccomp (Linux), Job Object (Windows)

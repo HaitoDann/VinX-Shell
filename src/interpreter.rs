@@ -111,6 +111,8 @@ pub struct Interpreter {
     pub script_name: Option<String>,
     /// Vérification d'un module avant chargement (scripts de confiance).
     pub module_check: Option<ModuleCheck>,
+    /// Modules embarqués dans un exécutable `vxs build` (chemin → contenu).
+    pub embedded: Option<Arc<std::collections::BTreeMap<PathBuf, Vec<u8>>>>,
     /// Modules déjà chargés, et ceux en cours de chargement (cycles).
     loaded: HashSet<PathBuf>,
     loading: Vec<PathBuf>,
@@ -167,6 +169,7 @@ impl Interpreter {
             script_dir: None,
             script_name: None,
             module_check: None,
+            embedded: None,
             loaded: HashSet::new(),
             loading: Vec::new(),
             fn_origin: HashMap::new(),
@@ -306,7 +309,14 @@ impl Interpreter {
                 None => String::new(),
             })
         };
-        let mut line = format!("Usage : vxs {name}");
+        // exécutable `vxs build` : son propre nom
+        let mut line = match (&self.embedded, std::env::current_exe()) {
+            (Some(_), Ok(exe)) => format!(
+                "Usage : {}",
+                exe.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            _ => format!("Usage : vxs {name}"),
+        };
         for p in f.params.iter().filter(|p| !p.flag) {
             line.push_str(&if p.required() {
                 format!(" <{}>", p.name)
@@ -368,7 +378,12 @@ impl Interpreter {
             ));
         }
         let base = self.script_dir.clone().unwrap_or_else(|| self.cwd.clone());
-        let p = permissions::expand(path, &base, &self.home);
+        let embedded = self.embedded.clone();
+        let exists = |q: &Path| match &embedded {
+            Some(files) => files.contains_key(q) || files.contains_key(&permissions::resolve(q)),
+            None => q.exists(),
+        };
+        let p = crate::modules::resolve_use(path, &base, &self.home, &exists);
         if p.extension().is_none_or(|e| e != "vxs") {
             return Err(VxsError::at(
                 ErrorKind::Syntax,
@@ -387,9 +402,30 @@ impl Interpreter {
                 span,
             ));
         }
-        let bytes = std::fs::read(&p).map_err(|e| {
-            VxsError::at(ErrorKind::Io, format!("module {} : {e}", p.display()), span)
-        })?;
+        let from_build = embedded
+            .as_ref()
+            .and_then(|f| f.get(&p).or_else(|| f.get(&key)).cloned());
+        let bytes = match from_build {
+            Some(b) => b,
+            None if embedded.is_some() => {
+                return Err(VxsError::at(
+                    ErrorKind::Io,
+                    format!("module {} absent de l'exécutable", p.display()),
+                    span,
+                ))
+            }
+            None => std::fs::read(&p).map_err(|e| {
+                VxsError::at(
+                    ErrorKind::Io,
+                    format!(
+                        "module {} : {e}{}",
+                        p.display(),
+                        crate::modules::missing_hint(path)
+                    ),
+                    span,
+                )
+            })?,
+        };
         if let Some(check) = &self.module_check {
             check(&p, &bytes).map_err(|e| e.with_span(span))?;
         }

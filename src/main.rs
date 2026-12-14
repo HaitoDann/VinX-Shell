@@ -33,6 +33,12 @@ usage :
   vxs untrust script.vxs       retire la validation
   vxs trusted                  liste les scripts validés
   vxs undo [--list] [--dry-run]  annule la dernière exécution (corbeille)
+  vxs build script.vxs [-o exe]  exécutable autonome (script et modules inclus)
+  vxs convert script.sh [-o x.vxs]  traduit un script bash en VXS
+  vxs add <dépôt git>[@version] [--yes]  installe un module (vxs_modules/, vxs.lock)
+  vxs install                  installe les modules exactement comme dans vxs.lock
+  vxs remove nom               retire un module
+  vxs modules                  liste les modules du projet
 
 options :
   --dry-run        affiche les actions qui modifient le système sans les faire
@@ -85,7 +91,17 @@ fn real_main() -> ExitCode {
     });
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    // exécutable produit par `vxs build` : il lance son script
+    if let Some(e) = vxs::modules::embedded() {
+        return run_embedded(e, argv);
+    }
     match argv.first().map(String::as_str) {
+        Some("build") => return cmd_build(&argv[1..]),
+        Some("convert") => return cmd_convert(&argv[1..]),
+        Some("add") => return cmd_add(&argv[1..]),
+        Some("install") => return cmd_install(&argv[1..]),
+        Some("remove") => return cmd_remove(&argv[1..]),
+        Some("modules") => return cmd_modules(&argv[1..]),
         Some("check") => return cmd_check(&argv[1..]),
         Some("trust") => return cmd_trust(&argv[1..], true),
         Some("untrust") => return cmd_trust(&argv[1..], false),
@@ -201,6 +217,303 @@ fn real_main() -> ExitCode {
             exit_code(&e)
         }
     }
+}
+
+/// Programme construit par `vxs build` : tous les arguments vont au script.
+fn run_embedded(e: vxs::modules::Embedded, argv: Vec<String>) -> ExitCode {
+    let mut it = Interpreter::new(Policy::unrestricted());
+    it.set_var(
+        "args",
+        Value::List(argv.into_iter().map(Value::String).collect()),
+    );
+    if let Some(cfg) = vxs::trash::Config::from_env() {
+        it.trash = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            vxs::trash::Trash::new(cfg, e.name.clone()),
+        )));
+    }
+    match default_path() {
+        Some(p) => it.audit = Some(Audit::new(p, e.name.clone())),
+        None => return fail(
+            "impossible de déterminer l'emplacement du journal d'audit (définissez VXS_AUDIT_LOG)",
+        ),
+    }
+    it.script_dir = Some(e.dir.clone());
+    it.script_name = Some(e.name.clone());
+    it.embedded = Some(std::sync::Arc::new(e.files));
+    match it.run_source(&e.script, Mode::Script) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) if matches!(err.kind, ErrorKind::Exit(_)) => exit_code(&err),
+        Err(err) => {
+            eprintln!("{}", err.render(&e.script, &e.name));
+            exit_code(&err)
+        }
+    }
+}
+
+/// Sépare `-o sortie` des autres arguments.
+fn take_output(args: &[String]) -> Result<(Vec<String>, Option<PathBuf>), ExitCode> {
+    let mut rest = Vec::new();
+    let mut out = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "-o" || a == "--output" {
+            match it.next() {
+                Some(o) => out = Some(PathBuf::from(o)),
+                None => return Err(fail("-o attend un nom de fichier")),
+            }
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    Ok((rest, out))
+}
+
+/// `vxs build script.vxs [-o exe]`.
+fn cmd_build(args: &[String]) -> ExitCode {
+    let (rest, out) = match take_output(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let [script] = rest.as_slice() else {
+        return fail("usage : vxs build script.vxs [-o exécutable]");
+    };
+    let home = vxs::platform::home_dir();
+    match vxs::modules::build(Path::new(script), out.as_deref(), &home) {
+        Ok((exe, modules)) => {
+            println!(
+                "{} créé ({} module(s) inclus). Il s'exécute sans VXS installé : {}",
+                exe.display(),
+                modules,
+                if cfg!(windows) {
+                    format!(".\\{}", exe.display())
+                } else {
+                    format!("./{}", exe.display())
+                }
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e.message),
+    }
+}
+
+/// `vxs convert script.sh [-o script.vxs]`.
+fn cmd_convert(args: &[String]) -> ExitCode {
+    let (rest, out) = match take_output(args) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let [file] = rest.as_slice() else {
+        return fail("usage : vxs convert script.sh [-o script.vxs]");
+    };
+    let src = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => return fail(format!("impossible de lire {file} : {e}")),
+    };
+    let c = vxs::convert::convert(&src);
+    // ce que le script traduit demandera : needs proposé par vxs check
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let home = vxs::platform::home_dir();
+    let report = vxs::check::check(&c.text, &cwd, &home, &default_resolver);
+    let mut text = c.text.clone();
+    if let Some(n) = &report.suggested_needs {
+        let commented: String = n.lines().map(|l| format!("# {l}\n")).collect();
+        text = text.replacen(
+            "relisez avant d'exécuter.\n",
+            &format!(
+                "relisez avant d'exécuter.\n# Droits utilisés (décommentez pour les limiter) :\n{commented}"
+            ),
+            1,
+        );
+    }
+    match &out {
+        Some(o) => {
+            if o.exists() {
+                return fail(format!("{} existe déjà", o.display()));
+            }
+            if let Err(e) = std::fs::write(o, &text) {
+                return fail(format!("écriture de {} : {e}", o.display()));
+            }
+        }
+        None => print!("{text}"),
+    }
+    eprintln!(
+        "vxs convert : {} ligne(s) à traduire à la main, {} construction(s) dangereuse(s)",
+        c.todo.len(),
+        c.danger.len()
+    );
+    for (n, why) in &c.todo {
+        eprintln!("  à traduire, ligne {n} : {why}");
+    }
+    for (n, why) in &c.danger {
+        eprintln!("  DANGER, ligne {n} : {why}");
+    }
+    if c.todo.is_empty() && c.danger.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn project_dir() -> PathBuf {
+    std::env::current_dir().unwrap_or_default()
+}
+
+/// Journalise une opération sur les modules.
+fn audited<T>(
+    action: &str,
+    args: &[String],
+    f: impl FnOnce() -> vxs::error::Result<T>,
+) -> vxs::error::Result<T> {
+    let mut audit = default_path().map(|p| Audit::new(p, format!("vxs {action}")));
+    let cwd = project_dir();
+    let id = match &mut audit {
+        Some(a) => Some(a.start(action, args, &cwd)?),
+        None => None,
+    };
+    let r = f();
+    if let (Some(a), Some(id)) = (&audit, id) {
+        let _ = a.end(&id, r.as_ref().map(|_| ()));
+    }
+    r
+}
+
+/// `vxs add <dépôt>[@version] [--yes]`.
+fn cmd_add(args: &[String]) -> ExitCode {
+    let yes = args.iter().any(|a| a == "--yes" || a == "-y");
+    let specs: Vec<&String> = args
+        .iter()
+        .filter(|a| *a != "--yes" && *a != "-y")
+        .collect();
+    let [spec] = specs.as_slice() else {
+        return fail("usage : vxs add <dépôt git>[@version] [--yes]");
+    };
+    let home = vxs::platform::home_dir();
+    println!("Téléchargement de {spec}…");
+    let plan = match vxs::pkg::prepare(spec, &home) {
+        Ok(p) => p,
+        Err(e) => return fail(e.message),
+    };
+    println!(
+        "Module `{}` — commit {}{}",
+        plan.name,
+        &plan.commit[..12.min(plan.commit.len())],
+        plan.version
+            .as_deref()
+            .map(|v| format!(" (version {v})"))
+            .unwrap_or_default()
+    );
+    if plan.needs.is_empty() {
+        println!("Ce module ne touche ni fichiers, ni réseau, ni programmes externes.");
+    } else {
+        println!("Ce module demandera (le script qui l'utilise devra l'autoriser dans needs) :");
+        for n in &plan.needs {
+            println!("    {n}");
+        }
+    }
+    if !yes {
+        use std::io::IsTerminal;
+        if !std::io::stdin().is_terminal() {
+            return fail("confirmation impossible sans terminal : relancez avec --yes");
+        }
+        print!("Installer ? [o/N] ");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(
+            answer.trim().to_lowercase().as_str(),
+            "o" | "oui" | "y" | "yes"
+        ) {
+            println!("Installation annulée.");
+            return ExitCode::FAILURE;
+        }
+    }
+    let name = plan.name.clone();
+    let project = project_dir();
+    match audited("add", &[spec.to_string()], || {
+        vxs::pkg::commit(plan, &project)
+    }) {
+        Ok(l) => {
+            println!(
+                "Installé dans {}/{name}, version épinglée dans {} (commit {}).\nUtilisation : use {name}",
+                vxs::modules::MODULES_DIR,
+                vxs::pkg::LOCK,
+                &l.commit[..12.min(l.commit.len())]
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e.message),
+    }
+}
+
+/// `vxs install` : modules exactement comme dans vxs.lock.
+fn cmd_install(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        return fail("usage : vxs install   (pour ajouter un module : vxs add)");
+    }
+    let project = project_dir();
+    match audited("install", &[], || vxs::pkg::install(&project)) {
+        Ok(done) => {
+            for (name, fetched) in done {
+                println!(
+                    "  {name} : {}",
+                    if fetched {
+                        "installé"
+                    } else {
+                        "déjà à jour"
+                    }
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e.message),
+    }
+}
+
+/// `vxs remove nom`.
+fn cmd_remove(args: &[String]) -> ExitCode {
+    let [name] = args else {
+        return fail("usage : vxs remove nom");
+    };
+    let project = project_dir();
+    match audited("remove", std::slice::from_ref(name), || {
+        vxs::pkg::remove(&project, name)
+    }) {
+        Ok(()) => {
+            println!("{name} retiré");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e.message),
+    }
+}
+
+/// `vxs modules` : modules du projet et leur état.
+fn cmd_modules(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        return fail("usage : vxs modules");
+    }
+    let project = project_dir();
+    let lock = match vxs::pkg::read_lock(&project) {
+        Ok(l) => l,
+        Err(e) => return fail(e.message),
+    };
+    if lock.is_empty() {
+        println!("Aucun module (vxs add <dépôt git> pour en ajouter).");
+    }
+    for (name, l) in lock {
+        let dir = project.join(vxs::modules::MODULES_DIR).join(&name);
+        let state = match vxs::pkg::digest(&dir) {
+            Ok(d) if d == l.sha256 => "ok",
+            Ok(_) => "MODIFIÉ (vxs install pour restaurer)",
+            Err(_) => "absent (vxs install)",
+        };
+        println!(
+            "{name}  {}  {}{}  {state}",
+            &l.commit[..12.min(l.commit.len())],
+            l.source,
+            l.version.map(|v| format!("@{v}")).unwrap_or_default()
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 /// `vxs undo [--list] [--dry-run]` : annule la dernière exécution.

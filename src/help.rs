@@ -75,6 +75,25 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
 
 pub const TOPICS: &[(&str, &str)] = &[
     (
+        "modules",
+        "\
+Modules et distribution
+  use ./lib/outils.vxs     un fichier du projet
+  use meteo                un module installé (vxs_modules/meteo/)
+
+  vxs add https://github.com/ana/vxs-meteo@v1.2
+      télécharge, affiche les droits que le module utilisera, demande
+      confirmation, installe et épingle le commit dans vxs.lock
+  vxs install              réinstalle exactement vxs.lock (refuse un contenu différent)
+  vxs modules              liste, et signale un module modifié
+  vxs remove meteo
+
+  vxs build script.vxs -o outil
+      un seul exécutable : vxs, le script et ses modules ; s'utilise sans VXS
+  vxs convert script.sh -o script.vxs
+      traduit du bash ; « # À TRADUIRE » et « # DANGER » marquent le reste",
+    ),
+    (
         "undo",
         "\
 Annuler la dernière exécution : vxs undo

@@ -168,10 +168,36 @@ struct Checker<'a> {
     externals: BTreeSet<String>,
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
+    /// Sites joints par `http` (`*` : adresse calculée).
+    web: BTreeSet<String>,
     missing: bool,
 }
 
 impl Checker<'_> {
+    /// Site joint par `http` : l'hôte si l'adresse est écrite en clair.
+    fn web_use(&mut self, c: &Command) {
+        let url = c.args.iter().find_map(|a| match a {
+            Arg::Positional(e) => Some(e),
+            _ => None,
+        });
+        let text = match url.map(|e| &e.kind) {
+            Some(ExprKind::Literal(Literal::String(s) | Literal::Path(s))) => Some(s.clone()),
+            Some(ExprKind::Interp(parts)) => match parts.first() {
+                Some(crate::lexer::StrPart::Lit(l)) => Some(l.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let host = text.and_then(|t| {
+            let rest = t.split_once("://")?.1;
+            let host = rest.split(['/', '?', '#']).next()?;
+            let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+            let host = host.split(':').next()?;
+            (!host.is_empty() && !host.contains('$')).then(|| host.to_ascii_lowercase())
+        });
+        self.web.insert(host.unwrap_or_else(|| "*".into()));
+    }
+
     fn diag(&mut self, severity: Severity, message: impl Into<String>, span: Span) {
         self.report.diagnostics.push(Diagnostic {
             severity,
@@ -313,7 +339,7 @@ impl Checker<'_> {
 
     /// Lit un module pour connaître ses fonctions (sans l'exécuter).
     fn load_module(&mut self, path: &str, base: &Path, span: Span) {
-        let p = permissions::expand(path, base, self.home);
+        let p = crate::modules::resolve_use(path, base, self.home, &|q| q.exists());
         if p.extension().is_none_or(|e| e != "vxs") {
             return self.diag(
                 Severity::Error,
@@ -329,7 +355,11 @@ impl Checker<'_> {
             Err(e) => {
                 return self.diag(
                     Severity::Error,
-                    format!("module introuvable {} : {e}", p.display()),
+                    format!(
+                        "module introuvable {} : {e}{}",
+                        p.display(),
+                        crate::modules::missing_hint(path)
+                    ),
                     span,
                 )
             }
@@ -390,6 +420,9 @@ impl Checker<'_> {
     }
 
     fn command(&mut self, c: &Command) {
+        if !c.external && c.name == "http" && !self.functions.contains_key("http") {
+            self.web_use(c);
+        }
         let mut positional = 0;
         for a in &c.args {
             if let Arg::Positional(e) = a {
@@ -618,6 +651,7 @@ pub fn check_in(
         externals: BTreeSet::new(),
         reads: BTreeSet::new(),
         writes: BTreeSet::new(),
+        web: BTreeSet::new(),
         missing: false,
     };
     for s in &program.stmts {
@@ -627,7 +661,8 @@ pub fn check_in(
         c.stmt(s, true);
     }
 
-    let uses_something = !(c.externals.is_empty() && c.reads.is_empty() && c.writes.is_empty());
+    let uses_something =
+        !(c.externals.is_empty() && c.reads.is_empty() && c.writes.is_empty() && c.web.is_empty());
     if needs.is_none() && uses_something {
         c.report.diagnostics.push(Diagnostic {
             severity: Severity::Info,
@@ -649,6 +684,12 @@ pub fn check_in(
         }
         if !c.externals.is_empty() {
             lines.push(format!("    run    {}", join(&mut c.externals.iter())));
+        }
+        if c.web.contains("*") {
+            // adresse calculée : impossible de savoir quel site
+            lines.push("    net".into());
+        } else if !c.web.is_empty() {
+            lines.push(format!("    web    {}", join(&mut c.web.iter())));
         }
         c.report.suggested_needs = Some(format!("needs {{\n{}\n}}", lines.join("\n")));
     }
