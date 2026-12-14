@@ -345,7 +345,7 @@ fn add(a: &Value, b: &Value) -> Result<Value> {
     })
 }
 
-fn total(cmd: &str, items: &[Value]) -> Result<Value> {
+pub(crate) fn total(cmd: &str, items: &[Value]) -> Result<Value> {
     let mut acc = match items.first() {
         None => return Ok(Value::Int(0)),
         Some(v @ (Value::Int(_) | Value::Float(_) | Value::Size(_) | Value::Duration(_))) => {
@@ -473,7 +473,8 @@ fn round(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> 
 // ---------- listes ----------
 
 /// `range 1 10` : entiers de 1 à 10 inclus ; `range 0 100 10` : avec un pas.
-fn range(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+/// Bornes de `range a b [pas]` (vérifiées).
+pub(crate) fn range_spec(args: Vec<BArg>) -> Result<(i64, i64, i64)> {
     let (vals, _) = split("range", args, &[])?;
     let ints: Vec<i64> = vals
         .iter()
@@ -486,17 +487,21 @@ fn range(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
             )),
         })
         .collect::<Result<_>>()?;
-    let (a, b, step) = match ints.as_slice() {
-        [a, b] => (*a, *b, 1),
-        [a, b, s] if *s > 0 => (*a, *b, *s),
-        _ => {
-            return Err(VxsError::new(
-                ErrorKind::Syntax,
-                "usage : range début fin [pas>0]",
-            ))
-        }
-    };
-    if (b - a) / step > 50_000_000 {
+    match ints.as_slice() {
+        [a, b] => Ok((*a, *b, 1)),
+        [a, b, s] if *s > 0 => Ok((*a, *b, *s)),
+        _ => Err(VxsError::new(
+            ErrorKind::Syntax,
+            "usage : range début fin [pas>0]",
+        )),
+    }
+}
+
+/// `range a b [pas]` : en pipeline, c'est un flux (voir `stream.rs`) ;
+/// ici, la liste complète.
+fn range(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (a, b, step) = range_spec(args)?;
+    if b >= a && (b as i128 - a as i128) / step as i128 > 50_000_000 {
         return Err(VxsError::new(
             ErrorKind::User,
             "`range` : plus de 50 millions d'éléments",

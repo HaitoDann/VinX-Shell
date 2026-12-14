@@ -81,7 +81,7 @@ fn strip_nulls(j: serde_json::Value) -> serde_json::Value {
     }
 }
 
-fn cell(s: &str) -> Value {
+pub(crate) fn cell(s: &str) -> Value {
     if let Ok(i) = s.parse::<i64>() {
         return Value::Int(i);
     }

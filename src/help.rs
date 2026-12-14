@@ -14,9 +14,9 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("where", "… -> where condition", "Garde les éléments pour lesquels la condition est vraie. .champ désigne un champ de l'élément.", &["ls . -> where .size > 1mb and .type == \"file\""]),
     ("sort", "… -> sort [champ] [--desc]", "Trie une liste, éventuellement selon un champ.", &["ls . -> sort .size --desc"]),
     ("select", "… -> select champ…", "Ne garde que certains champs.", &["ls . -> select .name .size"]),
-    ("first", "… -> first [n]", "Premier élément, ou les n premiers.", &["ls . -> sort .size --desc -> first 3"]),
+    ("first", "… -> first [n]", "Premier élément, ou les n premiers. Sur un flux, la lecture s'arrête dès qu'on a ce qu'il faut.", &["ls . -> sort .size --desc -> first 3"]),
     ("length", "… -> length", "Nombre d'éléments d'une liste (ou de caractères d'un texte).", &["ls . -> length"]),
-    ("lines", "… -> lines", "Découpe un texte en liste de lignes.", &["git log --oneline -> lines -> first 5"]),
+    ("lines", "… -> lines", "Découpe un texte en liste de lignes. Juste après `open fichier` ou un programme externe, les lignes sont lues au fur et à mesure (flux, mémoire constante).", &["git log --oneline -> lines -> first 5"]),
     ("trim", "… -> trim", "Retire les espaces au début et à la fin.", &["let b = git branch --show-current -> trim"]),
     ("describe", "describe [valeur]", "Donne le type d'une valeur.", &["describe 10kb"]),
     ("mkdir", "mkdir chemin… [--parents]", "Crée des dossiers. Demande fs.write. Journalisé.", &["mkdir ./sauvegarde --parents"]),
@@ -50,7 +50,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("prompt-info", "prompt-info", "Informations de l'invite : {user, host, dir, git, status, duration, root}. Pour écrire sa propre fonction prompt() dans config.vxs.", &["def prompt() { let p = (prompt-info); \"$p.dir > \" }"]),
     ("exists", "exists chemin", "Vrai si le fichier ou le dossier existe. Demande read.", &["if (exists ~/.config/app.toml) { print \"configuré\" }"]),
     ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
-    ("range", "range début fin [pas]", "Liste des entiers de début à fin inclus.", &["range 1 5", "range 0 100 10 -> sum"]),
+    ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
     ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),
@@ -71,6 +71,21 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
 ];
 
 pub const TOPICS: &[(&str, &str)] = &[
+    (
+        "flux",
+        "\
+Pipelines en flux
+  Les éléments circulent un par un : mémoire constante, arrêt anticipé.
+  open gros.log -> lines -> where ($it -> contains \"ERR\") -> first 10
+  range 1 10000000000 -> where $it % 7 == 0 -> first 3
+  ^journalctl -f -> lines -> where ($it -> contains \"sshd\")
+  for l in (open ventes.csv -> where .montant > 100) { print $l.client }
+
+  Produisent un flux : range, ls --recursive, open x.csv/.tsv,
+                       open fichier -> lines, ^programme -> lines
+  Lisent un flux     : where, each, first, length, sum, for
+  Ont besoin de tout : sort, group-by, reverse… (ils reçoivent la liste)",
+    ),
     (
         "syntaxe",
         "\

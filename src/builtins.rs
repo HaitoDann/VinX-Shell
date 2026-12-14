@@ -198,6 +198,29 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     Ok(Value::List(rows))
 }
 
+/// Une ligne de `ls` : {name, type, size, modified, path}.
+pub(crate) fn ls_row(shown: String, meta: &std::fs::Metadata, path: PathBuf) -> Value {
+    let kind = if meta.is_dir() {
+        "dir"
+    } else if meta.file_type().is_symlink() {
+        "symlink"
+    } else {
+        "file"
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    Value::Record(vec![
+        ("name".into(), Value::String(shown)),
+        ("type".into(), Value::String(kind.into())),
+        ("size".into(), Value::Size(meta.len())),
+        ("modified".into(), Value::Date(modified)),
+        ("path".into(), Value::Path(path)),
+    ])
+}
+
 /// Contenu d'un dossier. Avec `recursive`, les sous-dossiers sont parcourus
 /// (sans suivre les liens) et `name` est le chemin relatif (`a/b.txt`) ;
 /// un sous-dossier illisible est ignoré.
@@ -232,27 +255,10 @@ fn list_dir(
             continue;
         };
         let path = entry.path();
-        let kind = if meta.is_dir() {
-            "dir"
-        } else if meta.file_type().is_symlink() {
-            "symlink"
-        } else {
-            "file"
-        };
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs() as i64);
         let shown = format!("{prefix}{name}");
-        rows.push(Value::Record(vec![
-            ("name".into(), Value::String(shown.clone())),
-            ("type".into(), Value::String(kind.into())),
-            ("size".into(), Value::Size(meta.len())),
-            ("modified".into(), Value::Date(modified)),
-            ("path".into(), Value::Path(path.clone())),
-        ]));
-        if recursive && kind == "dir" {
+        let is_dir = meta.is_dir();
+        rows.push(ls_row(shown.clone(), &meta, path.clone()));
+        if recursive && is_dir {
             list_dir(it, &path, &format!("{shown}/"), all, true, rows)?;
         }
     }

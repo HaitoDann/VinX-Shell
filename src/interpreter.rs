@@ -24,6 +24,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Vérifie un module (chemin, contenu) avant son chargement.
+#[path = "stream.rs"]
+pub(crate) mod stream;
+use stream::Flow;
+
 pub type ModuleCheck = Box<dyn Fn(&Path, &[u8]) -> Result<()>>;
 
 /// Mis à vrai par le gestionnaire de Ctrl-C (installé par `main`).
@@ -32,7 +36,7 @@ pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 /// Variables d'une portée. Une portée en contient très peu : une
 /// recherche linéaire est plus rapide qu'une table de hachage.
 #[derive(Clone, Default)]
-struct Scope(Vec<(String, Var)>);
+pub(crate) struct Scope(Vec<(String, Var)>);
 
 impl Scope {
     fn new() -> Self {
@@ -63,7 +67,7 @@ impl Scope {
 }
 
 #[derive(Clone)]
-struct Var {
+pub(crate) struct Var {
     value: Value,
     mutable: bool,
 }
@@ -622,7 +626,15 @@ impl Interpreter {
             Stmt::For {
                 var, iter, body, ..
             } => {
-                let items = match self.expr(iter, None)? {
+                // `for x in (pipeline)` : un flux est parcouru élément par élément
+                let value = match stream::sub_pipeline(iter) {
+                    Some(p) => match self.pipeline_flow(p, true)? {
+                        Flow::Stream(src) => return self.for_stream(var, src, body, iter.span),
+                        Flow::Val(v) => v,
+                    },
+                    None => self.expr(iter, None)?,
+                };
+                let items = match value {
                     Value::List(items) => items,
                     other => {
                         return Err(VxsError::at(
@@ -718,11 +730,8 @@ impl Interpreter {
                 return Err(e);
             }
             Stmt::Pipeline(p) => {
-                let v = self.pipeline(p, false)?;
-                let text = v.render();
-                if !text.is_empty() {
-                    self.emit(&text)?;
-                }
+                let f = self.pipeline_flow(p, false)?;
+                self.display(f)?;
             }
         }
         Ok(())
@@ -749,20 +758,53 @@ impl Interpreter {
         if let ([Element::Expr(e)], false) = (p.elements.as_slice(), p.optional) {
             return self.expr(e, None);
         }
-        let r = self.pipeline_inner(p, capture);
+        let r = self
+            .pipeline_inner(p, capture)
+            .and_then(|f| self.materialize(f));
         match r {
             Err(e) if p.optional && !e.kind.is_control() => Ok(Value::Nothing),
             r => r,
         }
     }
 
-    fn pipeline_inner(&mut self, p: &Pipeline, capture: bool) -> Result<Value> {
-        let mut input = Value::Nothing;
+    /// Comme [`pipeline`], mais le résultat peut rester un flux.
+    pub(crate) fn pipeline_flow<'a>(&mut self, p: &'a Pipeline, capture: bool) -> Result<Flow<'a>> {
+        if p.optional {
+            return self.pipeline(p, capture).map(Flow::Val);
+        }
+        if let [Element::Expr(e)] = p.elements.as_slice() {
+            return self.expr(e, None).map(Flow::Val);
+        }
+        self.pipeline_inner(p, capture)
+    }
+
+    fn pipeline_inner<'a>(&mut self, p: &'a Pipeline, capture: bool) -> Result<Flow<'a>> {
+        let mut input = Flow::Val(Value::Nothing);
         let n = p.elements.len();
         let mut i = 0;
         while i < n {
             let el = &p.elements[i];
             let last = i == n - 1;
+            // programme(s) externe(s) suivi(s) de `lines` : lus ligne à ligne
+            if self.is_external(el) && !self.dry_run {
+                let mut j = i;
+                while j < n && self.is_external(&p.elements[j]) {
+                    j += 1;
+                }
+                if j < n && stream::is_plain_lines(self, &p.elements[j]) {
+                    let cmds: Vec<&Command> = p.elements[i..j]
+                        .iter()
+                        .filter_map(|e| match e {
+                            Element::Command(c) => Some(c),
+                            _ => None,
+                        })
+                        .collect();
+                    let v = self.materialize(input)?;
+                    input = self.external_lines(&cmds, v)?;
+                    i = j + 1;
+                    continue;
+                }
+            }
             // programmes externes qui se suivent : reliés par des tubes
             if self.is_external(el) && i + 1 < n && self.is_external(&p.elements[i + 1]) {
                 let mut j = i;
@@ -773,14 +815,15 @@ impl Interpreter {
                     }
                     j += 1;
                 }
-                input = self.external_chain(&cmds, input, capture || j < n)?;
+                let v = self.materialize(input)?;
+                input = Flow::Val(self.external_chain(&cmds, v, capture || j < n)?);
                 i = j;
                 continue;
             }
             let first = i == 0;
             i += 1;
-            input = match el {
-                Element::Expr(e) => {
+            input = match (el, input) {
+                (Element::Expr(e), _) => {
                     if !first {
                         return Err(VxsError::at(
                             ErrorKind::Syntax,
@@ -788,22 +831,68 @@ impl Interpreter {
                             e.span,
                         ));
                     }
-                    self.expr(e, None)?
+                    Flow::Val(self.expr(e, None)?)
                 }
-                Element::Where { cond, span } => self.filter(input, cond, *span)?,
-                Element::Each {
-                    var,
-                    parallel: None,
+                (Element::Where { cond, span }, Flow::Stream(s)) => {
+                    Flow::Stream(Box::new(stream::Where {
+                        inner: s,
+                        cond,
+                        span: *span,
+                        scope: None,
+                        any: false,
+                    }))
+                }
+                (Element::Where { cond, span }, Flow::Val(v)) => {
+                    Flow::Val(self.filter(v, cond, *span)?)
+                }
+                (
+                    Element::Each {
+                        var,
+                        parallel: None,
+                        body,
+                        ..
+                    },
+                    Flow::Stream(s),
+                ) => Flow::Stream(Box::new(stream::Each {
+                    inner: s,
+                    var: var.as_deref().unwrap_or("it"),
                     body,
-                    span,
-                } => self.each(input, var.as_deref().unwrap_or("it"), body, *span)?,
-                Element::Each {
-                    var,
-                    parallel: Some(n),
-                    body,
-                    ..
-                } => self.par_each(input, var.as_deref().unwrap_or("it"), body, *n)?,
-                Element::Command(c) => self.command(c, input, capture || !last)?,
+                    scope: None,
+                    saw: false,
+                })),
+                (
+                    Element::Each {
+                        var,
+                        parallel: None,
+                        body,
+                        span,
+                    },
+                    Flow::Val(v),
+                ) => Flow::Val(self.each(v, var.as_deref().unwrap_or("it"), body, *span)?),
+                (
+                    Element::Each {
+                        var,
+                        parallel: Some(n),
+                        body,
+                        ..
+                    },
+                    input,
+                ) => {
+                    let v = self.materialize(input)?;
+                    Flow::Val(self.par_each(v, var.as_deref().unwrap_or("it"), body, *n)?)
+                }
+                (Element::Command(c), input) if self.is_stream_command(c, &input) => {
+                    let next_is_lines = !last && stream::is_plain_lines(self, &p.elements[i]);
+                    let (f, ate) = self.stream_command(c, input, next_is_lines)?;
+                    if ate {
+                        i += 1;
+                    }
+                    f
+                }
+                (Element::Command(c), input) => {
+                    let v = self.materialize(input)?;
+                    Flow::Val(self.command(c, v, capture || !last)?)
+                }
             };
         }
         Ok(input)

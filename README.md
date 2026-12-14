@@ -219,6 +219,24 @@ Ces commandes ne touchent pas au système : elles ne demandent aucune permission
 
 Voir `examples/12_web_et_donnees.vxs`.
 
+### Pipelines en flux
+
+Les valeurs circulent **élément par élément** : une étape ne reçoit pas toute la liste d'un coup. La mémoire reste constante et le pipeline s'arrête dès qu'il a ce qu'il faut.
+
+```vxs
+open gros.log -> lines -> where ($it -> contains "ERROR") -> first 10   # s'arrête au 10e résultat
+range 1 10000000000 -> where $it % 7 == 0 -> first 3                    # aucun tableau géant
+ls ~ --recursive -> where .size > 1gb -> first 5                         # les dossiers sont lus au fur et à mesure
+^journalctl -f -> lines -> where ($it -> contains "sshd")                # sortie lue en direct
+for ligne in (open gros.csv -> where .montant > 1000) { … }              # un record à la fois
+```
+
+- **Produisent un flux** : `range`, `ls --recursive`, `open` d'un `.csv`/`.tsv`, `open fichier -> lines`, `^programme -> lines`.
+- **Lisent un flux sans tout garder** : `where`, `each`, `first`, `length`, `sum`, la boucle `for … in ( … )`. Un programme externe dont on n'a plus besoin (`^yes -> lines -> first 3`) est arrêté.
+- **Ont besoin de tout** : `sort`, `group-by`, `reverse`, `uniq`, etc. Elles reçoivent alors la liste complète, comme avant. Le résultat d'un pipeline est toujours le même qu'avec une liste.
+- Les éléments ne sont calculés que si on en a besoin : dans `range 1 100 -> each { print $it } -> first 2`, seuls 1 et 2 sont affichés.
+- À l'affichage, les valeurs simples (lignes de texte, nombres) sortent au fil de l'eau ; un tableau est affiché en entier pour aligner ses colonnes.
+
 ### En parallèle
 
 `each --parallel` traite plusieurs éléments en même temps (un par cœur, ou `--parallel 4` pour en fixer le nombre) :
@@ -233,7 +251,7 @@ Les affichages et les résultats gardent l'ordre de la liste. La première erreu
 ### Programmes externes
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
-- `-> lines` transforme ce texte en liste.
+- `-> lines` transforme ce texte en liste. Placé juste après un programme, il lit sa sortie ligne à ligne (flux), sans attendre qu'il se termine.
 - Des programmes qui se suivent (`^seq 1 1000000 -> ^grep 7 -> ^wc -l`) sont reliés directement par des tubes du système. Les données circulent en continu, sans être gardées en mémoire. Si l'un d'eux échoue, c'est une erreur (comme `set -o pipefail` en bash).
 - Dans le REPL, Tab complète les commandes (y compris après `->`), les chemins, les `$variables` et les `--options` des commandes intégrées.
 - Conversion des valeurs passées en argument : un `path` devient un chemin absolu, un `size` un nombre d'octets. Une liste ou un record provoque une erreur.
