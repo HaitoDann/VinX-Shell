@@ -35,3 +35,12 @@ fn fonctions_a_tiret_et_if_final() {
     assert!(ok, "{out}");
     assert!(out.contains("grand") && out.contains('3'), "{out}");
 }
+
+#[test]
+fn each_sur_liste_vide_donne_liste_vide() {
+    let home = tempfile::tempdir().unwrap();
+    let src = "let x = ([1] -> where $it > 5 -> each { $it }) + [2]\nprint ($x -> length)\nprint (([] -> each --parallel { $it }) + [] -> length)";
+    let (ok, out) = vxs(&["-c", src], home.path(), home.path());
+    assert!(ok, "{out}");
+    assert!(out.contains('1') && out.contains('0'), "{out}");
+}

@@ -807,6 +807,9 @@ impl Interpreter {
             Value::Nothing => vec![],
             one => vec![one],
         };
+        if items.is_empty() {
+            return Ok(Value::List(vec![]));
+        }
         let workers = if n == 0 {
             std::thread::available_parallelism().map_or(4, |n| n.get())
         } else {
@@ -946,6 +949,11 @@ impl Interpreter {
             one => vec![one],
         };
         let _ = span;
+        // une liste vide donne une liste vide (et non `nothing`), pour
+        // pouvoir enchaîner `+`, `sum`, `length`… sans cas particulier
+        if items.is_empty() {
+            return Ok(Value::List(vec![]));
+        }
         let mut out = Vec::new();
         for item in items {
             self.checkpoint()?;
