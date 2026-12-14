@@ -390,7 +390,7 @@ impl Source for Range {
         }
         // un range peut être immense : Ctrl-C et `time` restent vérifiés
         self.count = self.count.wrapping_add(1);
-        if self.count % 4096 == 0 {
+        if self.count.is_multiple_of(4096) {
             if let Err(e) = it.checkpoint() {
                 self.done = true;
                 return Some(Err(e));
