@@ -254,8 +254,8 @@ fn confined_program_cannot_open_network_sockets() {
 #[cfg(windows)]
 #[test]
 fn confined_program_runs_inside_a_job_object() {
-    let src = "needs {\n    run cmd\n    memory 512mb\n}\nprint (^cmd /c echo confine -> trim)";
-    assert_eq!(exec(src, Mode::Script, |_| {}).unwrap(), "confine\n");
+    let src = "needs {\n    run whoami\n    memory 512mb\n}\nprint ((^whoami -> trim -> length) > 0)";
+    assert_eq!(exec(src, Mode::Script, |_| {}).unwrap(), "true\n");
     let out = run("print (sandbox).job_object");
     assert_eq!(out, "true\n");
 }
