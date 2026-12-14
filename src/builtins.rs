@@ -226,9 +226,12 @@ fn list_dir(
         if !all && name.starts_with('.') {
             continue;
         }
-        let Ok(meta) = entry.path().symlink_metadata() else {
+        // `DirEntry::metadata` ne suit pas les liens et part du dossier déjà
+        // ouvert (fstatat) : plus rapide que de résoudre tout le chemin
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
+        let path = entry.path();
         let kind = if meta.is_dir() {
             "dir"
         } else if meta.file_type().is_symlink() {
@@ -247,10 +250,10 @@ fn list_dir(
             ("type".into(), Value::String(kind.into())),
             ("size".into(), Value::Size(meta.len())),
             ("modified".into(), Value::Date(modified)),
-            ("path".into(), Value::Path(entry.path())),
+            ("path".into(), Value::Path(path.clone())),
         ]));
         if recursive && kind == "dir" {
-            list_dir(it, &entry.path(), &format!("{shown}/"), all, true, rows)?;
+            list_dir(it, &path, &format!("{shown}/"), all, true, rows)?;
         }
     }
     Ok(())

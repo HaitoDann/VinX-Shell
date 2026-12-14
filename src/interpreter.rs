@@ -635,18 +635,30 @@ impl Interpreter {
                         ))
                     }
                 };
+                // une seule portée pour toute la boucle
+                self.scopes.push(Scope::from([(
+                    var.clone(),
+                    Var {
+                        value: Value::Nothing,
+                        mutable: false,
+                    },
+                )]));
+                let mut r = Ok(());
                 for item in items {
-                    self.scopes.push(Scope::from([(
-                        var.clone(),
-                        Var {
-                            value: item,
-                            mutable: false,
-                        },
-                    )]));
-                    let r = self.block(body);
-                    self.scopes.pop();
-                    r?;
+                    if let Err(e) = self.checkpoint() {
+                        r = Err(e);
+                        break;
+                    }
+                    let scope = self.scopes.last_mut().unwrap();
+                    scope.0.truncate(1);
+                    scope.0[0].1.value = item;
+                    r = self.block(body);
+                    if r.is_err() {
+                        break;
+                    }
                 }
+                self.scopes.pop();
+                r?;
             }
             Stmt::Try {
                 body,
@@ -1010,21 +1022,36 @@ impl Interpreter {
             ));
         };
         let mut kept = Vec::new();
+        // `$it` (et donc `.champ`) désigne l'élément : une seule portée pour
+        // toute la liste, l'élément y est déplacé puis repris (aucune copie)
+        self.scopes.push(Scope::from([(
+            "it".to_string(),
+            Var {
+                value: Value::Nothing,
+                mutable: false,
+            },
+        )]));
+        let mut r = Ok(());
         for item in items {
-            // `$it` (et donc `.champ` dans une sous-commande) désigne l'élément
-            self.scopes.push(Scope::from([(
-                "it".to_string(),
-                Var {
-                    value: item.clone(),
-                    mutable: false,
-                },
-            )]));
-            let r = self.condition(cond, Some(&item));
-            self.scopes.pop();
-            if r? {
-                kept.push(item);
+            let scope = self.scopes.last_mut().unwrap();
+            scope.0.truncate(1);
+            scope.0[0].1.value = item;
+            let keep = self.condition(cond, None);
+            let item = std::mem::replace(
+                &mut self.scopes.last_mut().unwrap().0[0].1.value,
+                Value::Nothing,
+            );
+            match keep {
+                Ok(true) => kept.push(item),
+                Ok(false) => {}
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
             }
         }
+        self.scopes.pop();
+        r?;
         Ok(Value::List(kept))
     }
 
@@ -1072,8 +1099,8 @@ impl Interpreter {
                 span,
             ));
         }
-        let mut scope = Scope::new();
-        let mut pos: Vec<(Value, Span)> = Vec::new();
+        let mut scope = Scope(Vec::with_capacity(f.params.len() + 1));
+        let mut pos: Vec<(Value, Span)> = Vec::with_capacity(args.len());
         let mut named: HashMap<String, (Value, Span)> = HashMap::new();
         let mut it = args.into_iter();
         while let Some(a) = it.next() {
@@ -1124,13 +1151,13 @@ impl Interpreter {
                 }
             }
         }
-        let positional: Vec<&Param> = f.params.iter().filter(|p| !p.flag).collect();
-        let required = positional.iter().filter(|p| p.required()).count();
-        if pos.len() < required || pos.len() > positional.len() {
-            let expected = if required == positional.len() {
+        let n_positional = f.params.iter().filter(|p| !p.flag).count();
+        let required = f.params.iter().filter(|p| !p.flag && p.required()).count();
+        if pos.len() < required || pos.len() > n_positional {
+            let expected = if required == n_positional {
                 format!("{required}")
             } else {
-                format!("de {required} à {}", positional.len())
+                format!("de {required} à {n_positional}")
             };
             return Err(VxsError::at(
                 ErrorKind::Syntax,
