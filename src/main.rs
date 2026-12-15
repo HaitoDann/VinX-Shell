@@ -15,7 +15,7 @@ use vxs::audit::{default_path, Audit};
 // allocateur plus rapide que celui du système (VXS alloue beaucoup de petites valeurs)
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
-use vxs::highlight::{default_resolver, highlight, is_incomplete};
+use vxs::highlight::{default_resolver, highlight_with, is_incomplete, Known};
 use vxs::permissions::Policy;
 use vxs::trust::Store;
 use vxs::{ErrorKind, Interpreter, Mode, Value};
@@ -806,7 +806,11 @@ impl Hinter for VxsHelper {
 }
 impl Highlighter for VxsHelper {
     fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
-        Cow::Owned(highlight(line, &default_resolver))
+        let known = Known {
+            vars: Some(&self.vars),
+            functions: &self.functions,
+        };
+        Cow::Owned(highlight_with(line, &default_resolver, &known))
     }
     fn highlight_char(&self, _line: &str, _pos: usize, _forced: bool) -> bool {
         true

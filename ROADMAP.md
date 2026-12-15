@@ -26,3 +26,8 @@ Idées pour la suite, classées par priorité (après les chantiers 1 à 5).
 ## Coloration syntaxique (propositions)
 Voir la maquette interactive : thèmes, couleurs réglables et améliorations proposées
 (couleurs distinctes pour les unités, dates, champs `.x`, blocs `needs`, secrets…).
+
+**Fait** : tailles/durées, champs, pipeline `->`, verbes `needs`, fonctions `def`,
+`secret`/`reveal`, `^`, accolades par niveau, variable inconnue soulignée (REPL).
+**Reste** : couleurs réglables (`VXS_COLORS`), dates, soulignement ondulé des
+diagnostics de `vxs check` directement dans le texte de l'IDE.

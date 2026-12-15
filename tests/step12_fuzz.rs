@@ -227,6 +227,13 @@ fn check_one(src: &str, dir: &std::path::Path, real: bool) {
         )
         .render(src, "fuzz");
         let _ = vxs::highlight::highlight(src, &|_| vxs::highlight::CommandKind::Unknown);
+        let vars = vec!["x".to_string()];
+        let known = vxs::highlight::Known {
+            vars: Some(&vars),
+            functions: &[],
+        };
+        let _ =
+            vxs::highlight::highlight_with(src, &|_| vxs::highlight::CommandKind::Unknown, &known);
         // exécution sans aucun droit : la limite de temps borne les boucles
         // réel : écriture permise dans le dossier temporaire seulement
         let src = if real {

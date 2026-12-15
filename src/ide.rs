@@ -10,7 +10,7 @@
 //! Fonctionne sous Linux et Windows, y compris à travers SSH.
 
 use crate::check::{self, Report, Severity};
-use crate::highlight::{classify, default_resolver, Style as Hl};
+use crate::highlight::{classify_with, default_resolver, defined_functions, Known, Style as Hl};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -274,13 +274,32 @@ fn color(s: Hl) -> Style {
         Hl::Flag => st.fg(Color::LightMagenta),
         Hl::Comment => st.fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
         Hl::Error => st.fg(Color::Red).add_modifier(Modifier::UNDERLINED),
+        Hl::Unit => st.fg(Color::Indexed(179)),
+        Hl::Field => st.fg(Color::Indexed(117)),
+        Hl::Pipe => st.fg(Color::Indexed(205)).add_modifier(Modifier::BOLD),
+        Hl::NeedsVerb => st.fg(Color::Indexed(215)).add_modifier(Modifier::BOLD),
+        Hl::Function => st.fg(Color::Indexed(187)).add_modifier(Modifier::BOLD),
+        Hl::Secret => st
+            .fg(Color::Indexed(203))
+            .add_modifier(Modifier::BOLD | Modifier::ITALIC),
+        Hl::Caret => st.fg(Color::Indexed(65)),
+        Hl::Bracket(0) => st.fg(Color::Indexed(180)),
+        Hl::Bracket(1) => st.fg(Color::Indexed(170)),
+        Hl::Bracket(_) => st.fg(Color::Indexed(75)),
+        Hl::VarUnknown => st
+            .fg(Color::Red)
+            .add_modifier(Modifier::ITALIC | Modifier::UNDERLINED),
     }
 }
 
 /// Une ligne colorée, à partir de la colonne `left`.
-fn render_line(text: &str, left: usize, width: usize) -> Line<'static> {
+fn render_line(text: &str, funcs: &[String], left: usize, width: usize) -> Line<'static> {
     let mut styles = vec![Style::default(); text.len()];
-    for (span, st) in classify(text, &default_resolver) {
+    let known = Known {
+        vars: None,
+        functions: funcs,
+    };
+    for (span, st) in classify_with(text, &default_resolver, &known) {
         for s in styles
             .iter_mut()
             .take(span.end.min(text.len()))
@@ -651,6 +670,7 @@ impl App {
         if self.buf.col >= self.left + width {
             self.left = self.buf.col + 1 - width;
         }
+        let funcs = defined_functions(&self.buf.lines.join("\n"));
         let mut lines = Vec::new();
         for (i, mark) in marks.iter().enumerate().skip(self.top).take(height) {
             let (sym, st) = match mark {
@@ -669,7 +689,7 @@ impl App {
                 Span::styled(sym, st),
                 Span::raw(" "),
             ];
-            spans.extend(render_line(&self.buf.lines[i], self.left, width).spans);
+            spans.extend(render_line(&self.buf.lines[i], &funcs, self.left, width).spans);
             lines.push(Line::from(spans));
         }
         f.render_widget(Paragraph::new(lines), main);
