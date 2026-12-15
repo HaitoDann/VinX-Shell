@@ -344,10 +344,7 @@ pub fn fg(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
             ));
         }
         if !st.success() && (i == last || !crate::interpreter::killed_by_sigpipe(&st)) {
-            return Err(VxsError::new(
-                ErrorKind::Command,
-                format!("`{name}` a échoué (code {})", code(&st)),
-            ));
+            return Err(VxsError::program_failed(name, &st));
         }
     }
     Ok(Value::Nothing)

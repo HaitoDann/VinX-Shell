@@ -72,6 +72,9 @@ pub struct VxsError {
     pub span: Option<Span>,
     /// Valeur transportée par `return`.
     pub payload: Option<Box<crate::value::Value>>,
+    /// Programme externe terminé en échec : son nom et son code de sortie
+    /// (`None` : arrêté par un signal). Le REPL l'affiche discrètement.
+    pub program: Option<(String, Option<i32>)>,
 }
 
 pub type Result<T> = std::result::Result<T, VxsError>;
@@ -83,6 +86,7 @@ impl VxsError {
             message: message.into(),
             span: None,
             payload: None,
+            program: None,
         }
     }
     pub fn at(kind: ErrorKind, message: impl Into<String>, span: Span) -> Self {
@@ -91,7 +95,19 @@ impl VxsError {
             message: message.into(),
             span: Some(span),
             payload: None,
+            program: None,
         }
+    }
+    /// Échec d'un programme externe (code de sortie non nul).
+    pub fn program_failed(name: &str, status: &std::process::ExitStatus) -> Self {
+        let code = status.code();
+        let shown = code.map_or("signal".to_string(), |c| c.to_string());
+        let mut e = VxsError::new(
+            ErrorKind::Command,
+            format!("`{name}` a échoué (code {shown})"),
+        );
+        e.program = Some((name.to_string(), code));
+        e
     }
     /// Ajoute une position si l'erreur n'en a pas encore.
     pub fn with_span(mut self, span: Span) -> Self {

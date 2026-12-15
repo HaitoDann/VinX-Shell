@@ -494,6 +494,7 @@ impl Interpreter {
                             message: "un module ne contient que des `def` et des `use`".into(),
                             span: sp,
                             payload: None,
+                            program: None,
                         }));
                     }
                 }
@@ -1819,12 +1820,7 @@ impl Interpreter {
             if st.success() || (i + 1 < n && killed_by_sigpipe(&st)) {
                 continue;
             }
-            let code = st.code().map_or("signal".to_string(), |c| c.to_string());
-            return Err(VxsError::at(
-                ErrorKind::Command,
-                format!("`{name}` a échoué (code {code})"),
-                *span,
-            ));
+            return Err(VxsError::program_failed(name, &st).with_span(*span));
         }
         if !capture {
             return Ok(Value::Nothing);
@@ -1941,13 +1937,7 @@ impl Interpreter {
             .map(|r| r.join().unwrap_or_default())
             .unwrap_or_default();
         if !status.success() {
-            let code = status
-                .code()
-                .map_or("signal".to_string(), |c| c.to_string());
-            return Err(VxsError::new(
-                ErrorKind::Command,
-                format!("`{name}` a échoué (code {code})"),
-            ));
+            return Err(VxsError::program_failed(name, &status));
         }
         if !capture {
             return Ok(Value::Nothing);

@@ -918,8 +918,9 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 it.last_status = match &r {
                     Ok(()) => 0,
                     Err(e) if e.kind == ErrorKind::Interrupted => 130,
-                    Err(e) => match e.kind {
-                        ErrorKind::Exit(c) => c as i64,
+                    Err(e) => match (e.kind, &e.program) {
+                        (ErrorKind::Exit(c), _) => c as i64,
+                        (_, Some((_, Some(c)))) => *c as i64,
                         _ => 1,
                     },
                 };
@@ -940,6 +941,13 @@ fn repl(mut it: Interpreter) -> ExitCode {
                         }
                     }
                     Err(e) if e.kind == ErrorKind::Interrupted => eprintln!("^C interrompu"),
+                    // un programme qui finit en échec a déjà dit pourquoi :
+                    // une ligne discrète suffit (le script, lui, s'arrête net)
+                    Err(e) if e.program.is_some() => {
+                        let (name, code) = e.program.as_ref().expect("programme");
+                        let code = code.map_or("signal".to_string(), |c| c.to_string());
+                        eprintln!("\x1b[2m↳ {name} : code {code}\x1b[0m");
+                    }
                     Err(e) => eprintln!("{}", e.render(&line, "<repl>")),
                     Ok(()) => {}
                 }

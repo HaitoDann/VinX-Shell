@@ -792,12 +792,7 @@ impl ChildLines {
             if st.success() || (i + 1 < n && super::killed_by_sigpipe(&st)) {
                 continue;
             }
-            let code = st.code().map_or("signal".to_string(), |c| c.to_string());
-            return Err(VxsError::at(
-                ErrorKind::Command,
-                format!("`{name}` a échoué (code {code})"),
-                *span,
-            ));
+            return Err(VxsError::program_failed(name, &st).with_span(*span));
         }
         Ok(())
     }
