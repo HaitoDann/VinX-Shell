@@ -103,7 +103,16 @@ impl Report {
                 payload: None,
             };
             let r = e.render(src, file);
-            out.push(r.replacen("erreur de syntaxe", d.severity.label(), 1));
+            if crate::i18n::english() {
+                let label = match d.severity {
+                    Severity::Error => "error:",
+                    Severity::Warning => "warning:",
+                    Severity::Info => "info:",
+                };
+                out.push(r.replacen("syntax error:", label, 1));
+            } else {
+                out.push(r.replacen("erreur de syntaxe", d.severity.label(), 1));
+            }
         }
         if let Some(n) = &self.suggested_needs {
             out.push(format!("suggestion : placez en tête du script\n{n}"));

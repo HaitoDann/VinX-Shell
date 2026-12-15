@@ -42,6 +42,9 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 | vim, less | Ctrl-Z/`fg`, enregistrement |
 
 ## Fait vers la 1.0
+
+- Messages, aide et `vxs --help` en anglais selon la langue du système (VXS_LANG pour l'imposer).
+- Documentation : tutoriel et guide « je viens de bash », en français et en anglais (docs/), exemples vérifiés par les tests.
 - Shell de connexion : profil sh repris, relais vers sh pour git/scp/sftp/rsync par ssh, `vxs --no-config`, `vxs chsh` (vérifié en vrai avec sshd).
 
 ## Décisions pour la 1.0
