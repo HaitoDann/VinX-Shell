@@ -101,7 +101,6 @@ impl Report {
                 message: d.message.clone(),
                 span: d.span,
                 payload: None,
-                program: None,
             };
             let r = e.render(src, file);
             out.push(r.replacen("erreur de syntaxe", d.severity.label(), 1));

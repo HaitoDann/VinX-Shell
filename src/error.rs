@@ -72,9 +72,6 @@ pub struct VxsError {
     pub span: Option<Span>,
     /// Valeur transportée par `return`.
     pub payload: Option<Box<crate::value::Value>>,
-    /// Programme externe terminé en échec : son nom et son code de sortie
-    /// (`None` : arrêté par un signal). Le REPL l'affiche discrètement.
-    pub program: Option<(String, Option<i32>)>,
 }
 
 pub type Result<T> = std::result::Result<T, VxsError>;
@@ -86,7 +83,6 @@ impl VxsError {
             message: message.into(),
             span: None,
             payload: None,
-            program: None,
         }
     }
     pub fn at(kind: ErrorKind, message: impl Into<String>, span: Span) -> Self {
@@ -95,7 +91,6 @@ impl VxsError {
             message: message.into(),
             span: Some(span),
             payload: None,
-            program: None,
         }
     }
     /// Échec d'un programme externe (code de sortie non nul).
@@ -106,8 +101,46 @@ impl VxsError {
             ErrorKind::Command,
             format!("`{name}` a échoué (code {shown})"),
         );
-        e.program = Some((name.to_string(), code));
+        // `payload` ne sert qu'à `return` : il porte ici le programme et son
+        // code, sans agrandir chaque erreur (la pile des imbrications profondes)
+        e.payload = Some(Box::new(crate::value::Value::Record(vec![
+            (
+                "program".into(),
+                crate::value::Value::String(name.to_string()),
+            ),
+            (
+                "code".into(),
+                code.map_or(crate::value::Value::Nothing, |c| {
+                    crate::value::Value::Int(c as i64)
+                }),
+            ),
+        ])));
         e
+    }
+    /// Programme externe terminé en échec : son nom et son code de sortie
+    /// (`None` : arrêté par un signal). Le REPL l'affiche discrètement.
+    pub fn program_exit(&self) -> Option<(String, Option<i32>)> {
+        if self.kind != ErrorKind::Command {
+            return None;
+        }
+        let crate::value::Value::Record(fields) = self.payload.as_deref()? else {
+            return None;
+        };
+        let name = fields
+            .iter()
+            .find(|(k, _)| k == "program")
+            .and_then(|(_, v)| match v {
+                crate::value::Value::String(s) => Some(s.clone()),
+                _ => None,
+            })?;
+        let code = fields
+            .iter()
+            .find(|(k, _)| k == "code")
+            .and_then(|(_, v)| match v {
+                crate::value::Value::Int(c) => Some(*c as i32),
+                _ => None,
+            });
+        Some((name, code))
     }
     /// Ajoute une position si l'erreur n'en a pas encore.
     pub fn with_span(mut self, span: Span) -> Self {

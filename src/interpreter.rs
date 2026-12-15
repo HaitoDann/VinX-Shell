@@ -494,7 +494,6 @@ impl Interpreter {
                             message: "un module ne contient que des `def` et des `use`".into(),
                             span: sp,
                             payload: None,
-                            program: None,
                         }));
                     }
                 }
