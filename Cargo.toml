@@ -1,6 +1,6 @@
 [package]
 name = "vxs"
-version = "0.9.0"
+version = "1.0.0-beta.1"
 edition = "2021"
 description = "VXS (VinX Shell) : un shell sécurisé à valeurs typées"
 license = "MIT OR Apache-2.0"

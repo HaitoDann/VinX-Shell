@@ -96,3 +96,36 @@ jobs:
         with:
           name: vxs-deb
           path: target/vxs_amd64.deb
+
+  # Une étiquette v… (ex. v1.0.0-beta.1) publie une Release GitHub avec les
+  # binaires, le paquet .deb, l'extension VS Code et leurs empreintes SHA-256.
+  release:
+    name: Release GitHub
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, deb, vscode]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Fichiers et empreintes
+        run: |
+          mkdir out
+          cp dl/vxs-linux-x86_64/vxs out/vxs-linux-x86_64
+          cp dl/vxs-windows-x86_64/vxs.exe out/vxs-windows-x86_64.exe
+          cp dl/vxs-deb/vxs_amd64.deb out/vxs_amd64.deb
+          cp dl/vxs-vscode/vxs-vscode.vsix out/vxs-vscode.vsix
+          chmod +x out/vxs-linux-x86_64
+          cd out && sha256sum * > SHA256SUMS
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          pre=""
+          case "$tag" in *-*) pre="--prerelease";; esac
+          gh release create "$tag" out/* --title "VXS $tag" \
+            --notes-file "docs/release/$tag.md" $pre --verify-tag
