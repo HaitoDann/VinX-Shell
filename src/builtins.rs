@@ -32,7 +32,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe",
     "mkdir", "rm", "cp", "mv", "save", "open", "from", "to", "error", "exit", "sandbox", "help",
-    "clear", "cls", "now", "sleep", "history",
+    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -64,6 +64,9 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "now" => now,
         "sleep" => sleep,
         "history" => crate::history::history,
+        "jobs" => crate::jobs::jobs,
+        "fg" => crate::jobs::fg,
+        "bg" => crate::jobs::bg,
         _ => return crate::stdlib::lookup(name).or_else(|| crate::extras::lookup(name)),
     })
 }

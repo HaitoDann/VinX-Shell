@@ -1,0 +1,19 @@
+# Range un dossier : affiche un résumé et liste les gros fichiers.
+#
+# Exemples :
+#   vxs examples/11_modules.vxs ~/Téléchargements
+#   vxs examples/11_modules.vxs . --seuil 2kb --tri
+#   vxs examples/11_modules.vxs --help
+
+use ./lib/fichiers.vxs
+
+# Analyse un dossier et montre ses plus gros fichiers.
+def main(dossier: path = ., --seuil: size = 1kb, --tri, --max: int = 5) {
+    print (resume $dossier)
+    let mut liste = (gros $dossier $seuil)
+    if $tri {
+        liste = ($liste -> sort .size --desc)
+    }
+    print "Fichiers de plus de $seuil :"
+    $liste -> first $max -> select .name .size
+}

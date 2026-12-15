@@ -97,6 +97,8 @@ pub struct Interpreter {
     pub audit: Option<Audit>,
     /// REPL dans un terminal : les grands tableaux s'ouvrent dans la vue navigable.
     pub pager: bool,
+    /// Tâches suspendues ou en arrière-plan (Ctrl-Z, `bg`).
+    pub jobs: crate::jobs::Table,
     /// Corbeille transactionnelle (`vxs undo`) ; `None` : suppressions définitives.
     pub trash: Option<Arc<std::sync::Mutex<crate::trash::Trash>>>,
     /// Confine les programmes externes avec Landlock selon `policy`.
@@ -163,6 +165,7 @@ impl Interpreter {
             audit: None,
             trash: None,
             pager: false,
+            jobs: Default::default(),
             sandbox: true,
             deadline: None,
             strict: std::env::var("VXS_STRICT").is_ok_and(|v| v == "1"),
@@ -1560,8 +1563,23 @@ impl Interpreter {
 
     /// Programme prêt à lancer : environnement filtré, confinement, mémoire.
     fn prepare_command(&self, program: &Path, argv: &[String]) -> Result<std::process::Command> {
+        self.prepare_command_in(program, argv, None)
+    }
+
+    /// Comme [`prepare_command`] ; avec `group`, le programme est lancé au
+    /// premier plan dans ce groupe de processus (contrôle des tâches).
+    fn prepare_command_in(
+        &self,
+        program: &Path,
+        argv: &[String],
+        group: Option<i32>,
+    ) -> Result<std::process::Command> {
         let mut cmd = std::process::Command::new(program);
         cmd.args(argv).current_dir(&self.cwd);
+        // avant le confinement : ses `pre_exec` viennent ensuite
+        if let Some(pgid) = group {
+            crate::jobs::prepare(&mut cmd, pgid);
+        }
         if !self.policy.is_unrestricted() {
             // environnement minimal : les secrets ne fuient pas vers les programmes
             cmd.env_clear();
@@ -1663,6 +1681,9 @@ impl Interpreter {
         capture: bool,
     ) -> Result<Value> {
         let capture = capture || self.capture_external;
+        // Ctrl-Z : seulement pour un programme au premier plan du REPL
+        let jc = !capture && crate::jobs::enabled();
+        let mut pgid = 0i32;
         let mut children: Vec<(String, std::process::Child, Span)> = Vec::new();
         let kill_all = |children: &mut Vec<(String, std::process::Child, Span)>| {
             for (_, c, _) in children.iter_mut() {
@@ -1673,7 +1694,8 @@ impl Interpreter {
         let mut prev_out: Option<std::process::ChildStdout> = None;
         let n = stages.len();
         for (i, (name, argv, span)) in stages.iter().enumerate() {
-            let mut cmd = self.prepare_command(&self.program_path(name), argv)?;
+            let mut cmd =
+                self.prepare_command_in(&self.program_path(name), argv, jc.then_some(pgid))?;
             match prev_out.take() {
                 Some(out) => {
                     cmd.stdin(Stdio::from(out));
@@ -1700,6 +1722,12 @@ impl Interpreter {
                     return Err(VxsError::at(ErrorKind::Command, msg, *span));
                 }
             };
+            if jc {
+                crate::jobs::set_group(child.id(), pgid);
+                if pgid == 0 {
+                    pgid = child.id() as i32;
+                }
+            }
             if i + 1 < n {
                 prev_out = child.stdout.take();
             }
@@ -1732,11 +1760,30 @@ impl Interpreter {
             if statuses.iter().all(|s| s.is_some()) {
                 break;
             }
+            if jc {
+                let done: Vec<bool> = statuses.iter().map(|s| s.is_some()).collect();
+                if crate::jobs::any_stopped(&children, &done) {
+                    let label = stages
+                        .iter()
+                        .map(|(name, argv, _)| {
+                            std::iter::once(name.clone())
+                                .chain(argv.iter().cloned())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    return Ok(crate::jobs::suspend(self, pgid, label, children));
+                }
+            }
             let timeout = self.deadline.is_some_and(|d| Instant::now() >= d);
             if INTERRUPTED.swap(false, Ordering::SeqCst) {
                 interrupted = true;
             }
             if timeout || (interrupted && capture) {
+                if jc {
+                    crate::jobs::take_terminal();
+                }
                 kill_all(&mut children);
                 return Err(if timeout {
                     VxsError::new(
@@ -1756,7 +1803,10 @@ impl Interpreter {
         let stdout = reader
             .map(|r| r.join().unwrap_or_default())
             .unwrap_or_default();
-        if interrupted {
+        if jc {
+            crate::jobs::take_terminal();
+        }
+        if interrupted || statuses.iter().flatten().any(crate::jobs::by_ctrl_c) {
             return Err(VxsError::new(ErrorKind::Interrupted, "interrompu (Ctrl-C)"));
         }
         for (i, ((name, _, span), st)) in children
@@ -1794,13 +1844,14 @@ impl Interpreter {
         capture: bool,
     ) -> Result<Value> {
         let program = self.program_path(name);
-        let mut cmd = self.prepare_command(&program, argv)?;
+        let capture = capture || self.capture_external;
+        let jc = !capture && crate::jobs::enabled();
+        let mut cmd = self.prepare_command_in(&program, argv, jc.then_some(0))?;
         cmd.stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::inherit()
         });
-        let capture = capture || self.capture_external;
         if capture {
             cmd.stdout(Stdio::piped());
         }
@@ -1812,6 +1863,9 @@ impl Interpreter {
             };
             VxsError::new(ErrorKind::Command, msg)
         })?;
+        if jc {
+            crate::jobs::set_group(child.id(), 0);
+        }
         let writer = stdin.map(|text| {
             let mut pipe = child.stdin.take().expect("stdin piped");
             std::thread::spawn(move || {
@@ -1837,11 +1891,23 @@ impl Interpreter {
                 Ok(None) => {}
                 Err(e) => return Err(VxsError::new(ErrorKind::Io, e.to_string())),
             }
+            if jc && crate::jobs::any_stopped_one(&child) {
+                let pgid = child.id() as i32;
+                let label = std::iter::once(name.to_string())
+                    .chain(argv.iter().cloned())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let children = vec![(name.to_string(), child, Span::new(0, 0))];
+                return Ok(crate::jobs::suspend(self, pgid, label, children));
+            }
             let timeout = self.deadline.is_some_and(|d| Instant::now() >= d);
             if INTERRUPTED.swap(false, Ordering::SeqCst) {
                 interrupted = true;
             }
             if timeout || (interrupted && capture) {
+                if jc {
+                    crate::jobs::take_terminal();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(if timeout {
@@ -1859,7 +1925,10 @@ impl Interpreter {
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(5));
         };
-        if interrupted && !status.success() {
+        if jc {
+            crate::jobs::take_terminal();
+        }
+        if (interrupted && !status.success()) || crate::jobs::by_ctrl_c(&status) {
             return Err(VxsError::new(
                 ErrorKind::Interrupted,
                 format!("`{name}` interrompu (Ctrl-C)"),
@@ -2381,7 +2450,7 @@ impl Write for SharedBuf {
 }
 
 /// Programme arrêté parce que le suivant a cessé de lire (SIGPIPE).
-fn killed_by_sigpipe(st: &std::process::ExitStatus) -> bool {
+pub(crate) fn killed_by_sigpipe(st: &std::process::ExitStatus) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;

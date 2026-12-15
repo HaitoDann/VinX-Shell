@@ -1,0 +1,7 @@
+# À lancer avec : vxs --dry-run examples/05_dry_run.vxs
+needs {
+    read  .
+    run   gzip
+}
+
+ls . -> where .size > 5kb -> each { gzip .path }

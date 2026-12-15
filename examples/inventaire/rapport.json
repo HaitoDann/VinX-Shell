@@ -1,0 +1,20 @@
+{
+  "dossier": "/home/user/VinX-Shell/examples",
+  "date": "2026-12-15 08:52",
+  "total": 11379,
+  "categories": [
+    {
+      "categorie": "code",
+      "nombre": 14,
+      "total": 11211
+    },
+    {
+      "categorie": "autre",
+      "nombre": 2,
+      "total": 168
+    }
+  ],
+  "gros": [
+    "13_inventaire.vxs"
+  ]
+}

@@ -860,6 +860,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
     }));
     // grands tableaux : vue navigable (VXS_PAGER=0 pour la désactiver)
     it.pager = true;
+    // Ctrl-Z, jobs, fg, bg (Unix ; VXS_JOBS=0 pour désactiver)
+    if std::env::var("VXS_JOBS").as_deref() != Ok("0") {
+        vxs::jobs::enable();
+    }
     let structured = vxs::history::path();
     let hist = history_path();
     if let Some(h) = &hist {
@@ -886,6 +890,7 @@ fn repl(mut it: Interpreter) -> ExitCode {
         env!("CARGO_PKG_VERSION")
     );
     loop {
+        it.jobs.reap();
         match rl.readline(&prompt(&mut it)) {
             Ok(line) => {
                 if line.trim().is_empty() {
@@ -893,7 +898,10 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 }
                 let _ = rl.add_history_entry(line.as_str());
                 if line.trim() == "exit" {
-                    break;
+                    if it.jobs.may_exit() {
+                        break;
+                    }
+                    continue;
                 }
                 vxs::interpreter::INTERRUPTED.store(false, std::sync::atomic::Ordering::SeqCst);
                 let started = std::time::Instant::now();
@@ -926,7 +934,11 @@ fn repl(mut it: Interpreter) -> ExitCode {
                     );
                 }
                 match r {
-                    Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => break,
+                    Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => {
+                        if it.jobs.may_exit() {
+                            break;
+                        }
+                    }
                     Err(e) if e.kind == ErrorKind::Interrupted => eprintln!("^C interrompu"),
                     Err(e) => eprintln!("{}", e.render(&line, "<repl>")),
                     Ok(()) => {}
@@ -939,7 +951,11 @@ fn repl(mut it: Interpreter) -> ExitCode {
                 }
             }
             Err(rustyline::error::ReadlineError::Interrupted) => continue,
-            Err(rustyline::error::ReadlineError::Eof) => break,
+            Err(rustyline::error::ReadlineError::Eof) => {
+                if it.jobs.may_exit() {
+                    break;
+                }
+            }
             Err(e) => {
                 eprintln!("vxs : {e}");
                 break;

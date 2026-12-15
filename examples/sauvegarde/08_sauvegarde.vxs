@@ -1,0 +1,16 @@
+# Sauvegarde des fichiers du dossier courant, journalisée.
+# Testez d'abord avec --dry-run (la dernière ligne échouera alors, car le
+# dossier de sauvegarde n'a pas réellement été créé).
+needs {
+    read   .
+    write  ./sauvegarde
+    time   1min
+}
+
+mkdir ./sauvegarde --parents
+ls . -> where .type == "file" -> each { cp .path ./sauvegarde --force }
+ls ./sauvegarde
+    -> select .name .size
+    -> to json
+    -> save ./sauvegarde/index.json --force
+print "sauvegarde terminée"

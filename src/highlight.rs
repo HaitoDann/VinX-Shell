@@ -258,6 +258,7 @@ fn classify_raw(
                     && w.chars()
                         .next()
                         .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^')
+                    && !w.ends_with(':')
                     && matches!(classify_word(w), Literal::String(_))
                 {
                     let name = w.trim_start_matches('^');

@@ -37,6 +37,13 @@
 - **`vxs convert`** n'exécute rien ; les constructions risquées sont marquées `# DANGER` et les autres jamais devinées.
 - **`vxs check`** signale maintenant l'usage du réseau par `http` (`web hôte`, ou `net` si l'adresse est calculée).
 
+## Contrôle des tâches (Ctrl-Z, `jobs`, `fg`, `bg`)
+
+- Chaque programme lancé au premier plan du REPL a son propre groupe de processus. Une tâche en arrière-plan qui essaie de lire le clavier est arrêtée par le système (SIGTTIN) : elle ne peut pas voler ce qu'on tape ensuite dans VXS (mot de passe de `secret --ask`, `confirm`…).
+- Le changement de groupe est fait avant le filtre seccomp et Landlock : une tâche suspendue puis reprise garde exactement le même confinement, les mêmes droits et la même limite mémoire ; `fg` et `bg` ne lancent rien de nouveau.
+- À la sortie, VXS prévient s'il reste des tâches suspendues, puis leur envoie SIGHUP : aucun programme oublié ne reste figé.
+- Limite : une tâche en arrière-plan peut encore *écrire* dans le terminal (comme dans bash), donc afficher un faux message ; `jobs` montre ce qui tourne.
+
 ## Vérifié et sain
 
 - Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification.

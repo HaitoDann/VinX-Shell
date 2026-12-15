@@ -19,6 +19,7 @@ pub mod highlight;
 pub mod history;
 pub mod ide;
 pub mod interpreter;
+pub mod jobs;
 pub mod lexer;
 pub mod modules;
 pub mod pager;

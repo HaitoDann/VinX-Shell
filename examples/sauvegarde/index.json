@@ -1,0 +1,70 @@
+[
+  {
+    "name": "00_decouverte.vxs",
+    "size": 1177
+  },
+  {
+    "name": "01_variables.vxs",
+    "size": 195
+  },
+  {
+    "name": "02_pipeline.vxs",
+    "size": 169
+  },
+  {
+    "name": "03_boucle.vxs",
+    "size": 275
+  },
+  {
+    "name": "04_permission_refusee.vxs",
+    "size": 156
+  },
+  {
+    "name": "05_dry_run.vxs",
+    "size": 144
+  },
+  {
+    "name": "06_erreurs.vxs",
+    "size": 434
+  },
+  {
+    "name": "07_fonctions.vxs",
+    "size": 382
+  },
+  {
+    "name": "08_sauvegarde.vxs",
+    "size": 490
+  },
+  {
+    "name": "09_sans_needs.vxs",
+    "size": 290
+  },
+  {
+    "name": "10_bibliotheque.vxs",
+    "size": 1596
+  },
+  {
+    "name": "11_modules.vxs",
+    "size": 608
+  },
+  {
+    "name": "12_web_et_donnees.vxs",
+    "size": 934
+  },
+  {
+    "name": "13_inventaire.vxs",
+    "size": 4361
+  },
+  {
+    "name": "bilan.yaml",
+    "size": 60
+  },
+  {
+    "name": "index.json",
+    "size": 966
+  },
+  {
+    "name": "ventes.csv",
+    "size": 108
+  }
+]

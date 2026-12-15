@@ -1,0 +1,9 @@
+# Pipeline de données structurées, lu de haut en bas
+needs {
+    read  .
+}
+
+ls .
+    -> where .size > 1kb
+    -> sort .size --desc
+    -> select .name .size .modified

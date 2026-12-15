@@ -1,0 +1,6 @@
+# Un petit script sans bloc needs : il fonctionne comme en bash,
+# avec tous les droits (tout reste journalisé, et --dry-run marche).
+let photos = (ls ~ -> where .modified > now - 1d -> length)
+print "Éléments modifiés dans votre dossier depuis hier : $photos"
+sleep 500ms
+print "Fini"

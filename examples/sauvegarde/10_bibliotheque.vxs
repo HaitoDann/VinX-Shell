@@ -1,0 +1,49 @@
+# La bibliothèque standard : texte, nombres, listes, dates et formats.
+# Crée un petit fichier de ventes, puis l'analyse.
+
+needs {
+    read   .
+    write  ./ventes.csv, ./bilan.yaml
+}
+
+# 1. Formats : on écrit un CSV (l'extension choisit le format)
+[
+    {date: "2026-03-01", produit: "pain",      montant: 2.5},
+    {date: "2026-03-01", produit: "croissant", montant: 1.2},
+    {date: "2026-03-02", produit: "pain",      montant: 3},
+    {date: "2026-03-03", produit: "gâteau",    montant: 18.9},
+] -> save ./ventes.csv --force
+
+# 2. open décode le CSV : une liste de records, avec de vrais nombres
+let ventes = open ./ventes.csv
+
+# 3. Nombres
+let total = ($ventes -> sum .montant -> round 2)
+let moyenne = ($ventes -> avg .montant -> round 2)
+let record = ($ventes -> max .montant)
+print "Total : $total €   Moyenne : $moyenne €   Plus grosse vente : $record €"
+
+# 4. Listes : regrouper par produit
+print ""
+print "Par produit :"
+$ventes
+    -> group-by .produit
+    -> each { {produit: $it.group, ventes: $it.count, total: ($it.items -> sum .montant)} }
+    -> sort .total --desc
+
+# 5. Texte
+let produits = ($ventes -> each { .produit } -> uniq -> upper -> join ", ")
+print ""
+print "Produits : $produits"
+
+# 6. Dates
+let premier = date ($ventes -> first).date
+let jour = ($premier -> format-date "%d/%m/%Y")
+let depuis = (now - $premier)
+print "Première vente le $jour (il y a $depuis)"
+
+# 7. On sauvegarde le bilan en YAML
+{total: $total, moyenne: $moyenne, produits: $produits} -> save ./bilan.yaml --force
+print ""
+print "Bilan écrit dans bilan.yaml :"
+open ./bilan.yaml --raw

@@ -14,7 +14,7 @@ Idées pour la suite, classées par priorité (après les chantiers 1 à 5).
 7. **Annuaire de modules** pour `vxs add`.
 
 ## Priorité 3 : usage quotidien
-8. **Contrôle des tâches** : Ctrl-Z, `bg`, `fg`.
+8. ~~**Contrôle des tâches** : Ctrl-Z, `bg`, `fg`.~~ **Fait** (Linux ; reste : lancer directement en arrière-plan avec `&`).
 9. **Expressions dans le texte** : `"total : (1 + 2)"`.
 10. **Machine virtuelle pour les fonctions `def`** (aujourd'hui : boucles `each` / `where` / `for`).
 11. **`vxs build` multiplateforme** : exécutable Windows depuis Linux, ARM (Raspberry Pi).

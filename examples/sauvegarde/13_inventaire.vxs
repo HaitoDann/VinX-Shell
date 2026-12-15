@@ -1,0 +1,106 @@
+# ─────────────────────────────────────────────────────────────────────
+#  Inventaire d'un dossier : un exemple complet de VXS
+#
+#  Analyse un dossier, range les fichiers par type, repère les gros et
+#  les vieux fichiers, enregistre l'historique dans une base SQLite et
+#  produit un rapport JSON + une archive .zip.
+#
+#  Fonctionne pareil sous Windows et Linux :
+#     vxs examples/13_inventaire.vxs --help
+#     vxs examples/13_inventaire.vxs . --seuil 2kb
+#     vxs --dry-run examples/13_inventaire.vxs .
+# ─────────────────────────────────────────────────────────────────────
+
+needs {
+    read    .
+    write   ./inventaire
+    time    2min
+}
+
+use ./lib/fichiers.vxs
+
+# Catégorie d'un fichier selon son extension.
+def categorie(nom: string) {
+    let ext = ($nom -> split "." -> last -> lower)
+    if (["jpg", "jpeg", "png", "gif", "webp"] -> contains $ext) { return "image" }
+    if (["vxs", "rs", "py", "js", "ts", "toml"] -> contains $ext) { return "code" }
+    if (["md", "txt", "pdf", "docx"] -> contains $ext) { return "document" }
+    if (["zip", "gz", "tgz", "tar"] -> contains $ext) { return "archive" }
+    "autre"
+}
+
+# Âge lisible d'une date (« il y a 3 j »).
+def age(quand: date) {
+    let d = now - $quand
+    if $d < 1h { return "à l'instant" }
+    if $d < 1d { return "aujourd'hui" }
+    "il y a $d"
+}
+
+# Analyse le dossier donné et produit le rapport.
+#   dossier   le dossier à analyser
+#   --seuil   taille à partir de laquelle un fichier est « gros »
+#   --vieux   âge à partir duquel un fichier est « vieux »
+#   --archive crée aussi une archive .zip du rapport
+def main(dossier: path = ., --seuil: size = 4kb, --vieux: duration = 30d, --archive) {
+    print "Analyse de $dossier…"
+    let sortie = ./inventaire
+    mkdir $sortie
+
+    # 1. Tous les fichiers, enrichis de leur catégorie (en parallèle)
+    let fichiers = (ls $dossier
+        -> where .type == "file"
+        -> each --parallel f { {nom: $f.name, taille: $f.size, modifie: $f.modified, categorie: (categorie $f.name)} })
+
+    if ($fichiers -> length) == 0 {
+        print "Aucun fichier : rien à faire."
+        return
+    }
+
+    # 2. Résumé par catégorie, du plus lourd au plus léger
+    print ""
+    print "── Par catégorie ──"
+    let resume = ($fichiers
+        -> group-by .categorie
+        -> each { {categorie: .group, nombre: .count, total: (.items -> sum .taille)} }
+        -> sort .total --desc)
+    $resume
+
+    # 3. Les gros fichiers et les vieux fichiers
+    let gros = ($fichiers -> where .taille >= $seuil -> sort .taille --desc)
+    let anciens = ($fichiers -> where (now - .modifie) > $vieux)
+    print ""
+    print "── Gros fichiers (≥ $seuil) ──"
+    $gros -> first 5 -> each { print "  -" .nom "·" .taille "·" (age .modifie) }
+    print "Vieux fichiers (> $vieux) :" ($anciens -> length)
+
+    # 4. Historique dans SQLite : les valeurs passent en paramètres (?)
+    let base = ($sortie + "historique.db")
+    let _ = (sqlite $base "CREATE TABLE IF NOT EXISTS analyses (quand TEXT, dossier TEXT, fichiers INTEGER, octets INTEGER)")
+    let total = ($fichiers -> sum .taille -> into int)
+    let ajout = (sqlite $base "INSERT INTO analyses VALUES (?, ?, ?, ?)" (now -> format-date "%Y-%m-%d %H:%M") $dossier ($fichiers -> length) $total)
+    print ""
+    print "── Dernières analyses ──"
+    sqlite $base "SELECT quand, fichiers, octets FROM analyses ORDER BY rowid DESC LIMIT 3"
+
+    # 5. Rapport JSON, et archive si demandé
+    let rapport = {
+        dossier: $dossier,
+        date: (now -> format-date "%Y-%m-%d %H:%M"),
+        total: $total,
+        categories: $resume,
+        gros: ($gros -> each { .nom }),
+    }
+    $rapport -> save ($sortie + "rapport.json") --force
+
+    if $archive {
+        try {
+            archive create ($sortie + "rapport.zip") ($sortie + "rapport.json") --force
+            print "Archive :" ($sortie + "rapport.zip")
+        } catch e {
+            print "Archive impossible :" $e.message
+        }
+    }
+    print ""
+    print "Rapport écrit dans" ($sortie + "rapport.json")
+}
