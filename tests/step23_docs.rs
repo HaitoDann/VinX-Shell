@@ -13,7 +13,9 @@ fn exemples_de_la_documentation() {
     ];
     let mut n = 0;
     for d in docs {
-        let text = std::fs::read_to_string(format!("{root}/{d}")).expect(d);
+        let text = std::fs::read_to_string(format!("{root}/{d}"))
+            .expect(d)
+            .replace("\r\n", "\n");
         for block in text.split("```vxs\n").skip(1) {
             let code = block.split("```").next().unwrap_or("");
             let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
