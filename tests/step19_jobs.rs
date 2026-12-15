@@ -66,7 +66,7 @@ def rd(t):
 rd(1.5)
 for s in ['^sleep 30\r', '\x1a', 'jobs -> to json\r', 'bg\r', 'jobs -> to json\r',
           'fg\r', '\x03', 'print (jobs -> length)\r', '^sleep 4 -> ^cat\r', '\x1a',
-          'fg\r', 'WAIT', 'print FIN-OK\r', 'exit\r']:
+          'fg\r', 'WAIT', 'print FIN-OK\r', '^sleep 50\r', '\x1a', 'exit\r', 'exit\r']:
     if s == 'WAIT':
         rd(4.5)
         continue
@@ -88,4 +88,6 @@ print(re.sub(rb'\x1b\[[0-9;:?]*[a-zA-Z]', b'', out).decode(errors='replace'))
     assert!(text.contains("\n0"), "{text}");
     assert!(text.contains("suspendu  sleep 4 -> cat"), "{text}");
     assert!(text.contains("\nFIN-OK"), "{text}");
+    // le second `exit` quitte vraiment
+    assert_eq!(text.matches("encore pour quitter").count(), 1, "{text}");
 }

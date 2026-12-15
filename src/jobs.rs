@@ -63,6 +63,7 @@ impl Table {
         children: Vec<(String, Child, Span)>,
     ) -> usize {
         let id = self.next_id();
+        self.warned_exit = false;
         self.jobs.push(Job {
             id,
             pgid,
@@ -112,7 +113,6 @@ impl Table {
     /// Avant chaque invite : annonce les tâches d'arrière-plan terminées ou
     /// arrêtées (par exemple parce qu'elles voulaient lire le clavier).
     pub fn reap(&mut self) {
-        self.warned_exit = false;
         let mut i = 0;
         while i < self.jobs.len() {
             let j = &mut self.jobs[i];
