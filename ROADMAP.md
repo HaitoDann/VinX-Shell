@@ -40,3 +40,12 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 | htop | affichage, Ctrl-Z/`fg`, quitter par `q` ou Ctrl-C |
 | git | `git log` (pager), `git add -p`, `git commit` avec vim (Ctrl-Z/`fg` dans l'éditeur) |
 | vim, less | Ctrl-Z/`fg`, enregistrement |
+
+## Décisions pour la 1.0
+- **Compatibilité stricte** : un script qui marche en 1.0 marche dans toute 1.x ; un changement cassant n'arrive qu'en 2.0, annoncé, avec un outil de conversion. La syntaxe est figée après relecture des cas ambigus, question par question.
+- **Shell de connexion** : VXS importe les réglages écrits pour sh (`/etc/profile`, `~/.profile` : PATH, langue…).
+- **Distribution** : GitHub Releases d'abord (binaires Linux/Windows, `.deb`) ; apt, winget et le reste plus tard.
+- **Bêta** : utilisateurs de VinX OS d'abord.
+- **Langues** : français et anglais, selon la langue du système.
+- **Windows** : fourni mais marqué « expérimental » en 1.0, limites écrites ; Linux est la cible.
+- **Audit externe** : plus tard ; la 1.0 le dit clairement et s'appuie sur les tests et le fuzzing.
