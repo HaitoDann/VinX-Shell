@@ -150,13 +150,22 @@ impl VxsError {
         self
     }
 
+    /// Première ligne : « erreur de type : … » (ou en anglais).
+    fn head(&self) -> String {
+        let msg = crate::i18n::tr(&crate::value::mask(&self.message));
+        if crate::i18n::english() {
+            format!(
+                "{} error: {msg}",
+                crate::i18n::kind_label(self.kind.label())
+            )
+        } else {
+            format!("erreur de {} : {msg}", self.kind.label())
+        }
+    }
+
     /// Message lisible avec la ligne fautive et un soulignement.
     pub fn render(&self, source: &str, file: &str) -> String {
-        let head = format!(
-            "erreur de {} : {}",
-            self.kind.label(),
-            crate::value::mask(&self.message)
-        );
+        let head = self.head();
         let Some(span) = self.span else { return head };
         // une position au milieu d'un caractère (é, emoji…) est ramenée à son début
         let floor = |mut i: usize| {
@@ -189,12 +198,7 @@ impl VxsError {
 
 impl fmt::Display for VxsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "erreur de {} : {}",
-            self.kind.label(),
-            crate::value::mask(&self.message)
-        )
+        f.write_str(&self.head())
     }
 }
 

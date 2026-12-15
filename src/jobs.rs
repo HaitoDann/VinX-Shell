@@ -11,6 +11,9 @@
 //! par ce mécanisme. Sous Windows, la console ne sait pas suspendre un
 //! programme : `jobs` est vide, `fg` et `bg` l'expliquent.
 
+// Les messages passent par la traduction (sans effet en français).
+macro_rules! eprintln { ($($t:tt)*) => { ::std::eprintln!("{}", crate::i18n::tr(&format!($($t)*))) } }
+
 use crate::builtins::BArg;
 use crate::error::{ErrorKind, Result, Span, VxsError};
 use crate::interpreter::Interpreter;

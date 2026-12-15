@@ -241,9 +241,29 @@ Outils
 
 /// Texte d'aide ; `None` donne la liste générale.
 pub fn help(topic: Option<&str>) -> Result<String, String> {
+    let en = crate::i18n::english();
+    // description d'une commande dans la langue choisie
+    let desc_of = |name: &str, fr: &'static str| -> &'static str {
+        if en {
+            if let Some((_, d)) = crate::help_en::DESC.iter().find(|(n, _)| *n == name) {
+                return d;
+            }
+        }
+        fr
+    };
+    let topic_names: Vec<&str> = if en {
+        crate::help_en::TOPICS.iter().map(|(_, n, _)| *n).collect()
+    } else {
+        TOPICS.iter().map(|(n, _)| *n).collect()
+    };
     let Some(t) = topic else {
-        let mut s = String::from("Commandes intégrées (help <commande> pour le détail) :\n");
+        let mut s = String::from(if en {
+            "Built-in commands (help <command> for details):\n"
+        } else {
+            "Commandes intégrées (help <commande> pour le détail) :\n"
+        });
         for (name, _, desc, _) in COMMANDS {
+            let desc = desc_of(name, desc);
             let short = desc
                 .split(". ")
                 .next()
@@ -251,33 +271,85 @@ pub fn help(topic: Option<&str>) -> Result<String, String> {
                 .trim_end_matches('.');
             s.push_str(&format!("  {name:<9} {short}\n"));
         }
-        s.push_str("\nSujets : ");
-        s.push_str(
-            &TOPICS
-                .iter()
-                .map(|(n, _)| *n)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        s.push_str("\nEn ligne de commande : vxs check, vxs trust, vxs ide (voir vxs --help).");
+        s.push_str(if en { "\nTopics: " } else { "\nSujets : " });
+        s.push_str(&topic_names.join(", "));
+        s.push_str(if en {
+            "\nOn the command line: vxs check, vxs trust, vxs ide (see vxs --help)."
+        } else {
+            "\nEn ligne de commande : vxs check, vxs trust, vxs ide (voir vxs --help)."
+        });
         return Ok(s);
     };
-    if let Some((_, text)) = TOPICS
+    // les noms français et anglais des sujets marchent dans les deux langues
+    if let Some((fr, _, text)) = crate::help_en::TOPICS
         .iter()
-        .find(|(n, _)| *n == t || (t == "sécurité" && *n == "securite"))
+        .find(|(fr, enn, _)| *fr == t || *enn == t || (t == "sécurité" && *fr == "securite"))
     {
-        return Ok(text.to_string());
+        if en {
+            return Ok(text.to_string());
+        }
+        if let Some((_, text)) = TOPICS.iter().find(|(n, _)| n == fr) {
+            return Ok(text.to_string());
+        }
     }
     if let Some((name, usage, desc, ex)) = COMMANDS.iter().find(|(n, ..)| *n == t) {
-        let mut s = format!("{name} — {desc}\n\nusage : {usage}\n\nexemples :\n");
+        let desc = desc_of(name, desc);
+        let mut s = if en {
+            format!(
+                "{name} — {desc}\n\nusage: {}\n\nexamples:\n",
+                english_usage(usage)
+            )
+        } else {
+            format!("{name} — {desc}\n\nusage : {usage}\n\nexemples :\n")
+        };
         for e in *ex {
             s.push_str(&format!("  {e}\n"));
         }
         return Ok(s.trim_end().to_string());
     }
-    Err(format!(
+    Err(crate::i18n::tr(&format!(
         "aucune aide pour `{t}` ; tapez `help` pour la liste"
-    ))
+    )))
+}
+
+/// Mots français des usages (`[chemin]`…) en anglais.
+fn english_usage(usage: &str) -> String {
+    const WORDS: &[(&str, &str)] = &[
+        ("chemin", "path"),
+        ("fichier", "file"),
+        ("dossier", "folder"),
+        ("texte", "text"),
+        ("nom", "name"),
+        ("champ", "field"),
+        ("durée", "duration"),
+        ("valeur", "value"),
+        ("début", "start"),
+        ("fin", "end"),
+        ("pas", "step"),
+        ("motif", "pattern"),
+        ("séparateur", "separator"),
+        ("requête", "query"),
+        ("liste", "list"),
+        ("bloc", "block"),
+        ("méthode", "method"),
+        ("corps", "body"),
+        ("taille", "size"),
+        ("ancien", "old"),
+        ("nouveau", "new"),
+        ("commande", "command"),
+        ("décimales", "decimals"),
+        ("ou", "or"),
+        ("sujet", "topic"),
+    ];
+    let re = regex::Regex::new(r"[\p{L}]+").expect("motif");
+    re.replace_all(usage, |c: &regex::Captures| {
+        let w = &c[0];
+        WORDS
+            .iter()
+            .find(|(fr, _)| *fr == w)
+            .map_or(w.to_string(), |(_, en)| en.to_string())
+    })
+    .into_owned()
 }
 
 #[cfg(test)]
@@ -312,5 +384,21 @@ mod tests {
         assert!(help(Some("needs")).unwrap().contains("run"));
         assert!(help(Some("ls")).unwrap().contains("usage : ls"));
         assert!(help(Some("inconnu")).is_err());
+    }
+
+    #[test]
+    fn english_help_is_complete() {
+        for (name, ..) in COMMANDS {
+            assert!(
+                crate::help_en::DESC.iter().any(|(n, _)| n == name),
+                "pas d'aide anglaise pour {name}"
+            );
+        }
+        for (n, _) in TOPICS {
+            assert!(
+                crate::help_en::TOPICS.iter().any(|(fr, ..)| fr == n),
+                "pas de sujet anglais pour {n}"
+            );
+        }
     }
 }

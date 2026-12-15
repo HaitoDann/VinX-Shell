@@ -1,6 +1,12 @@
 //! Point d'entrée : `vxs` (REPL), `vxs script.vxs`, `vxs -c "code"`,
 //! et les sous-commandes `check`, `trust`, `untrust`, `trusted`, `ide`.
 
+// Les messages passent par la traduction (sans effet en français).
+macro_rules! println { ($($t:tt)*) => { ::std::println!("{}", vxs::i18n::tr(&format!($($t)*))) } }
+macro_rules! eprintln { ($($t:tt)*) => { ::std::eprintln!("{}", vxs::i18n::tr(&format!($($t)*))) } }
+macro_rules! print { ($($t:tt)*) => { ::std::print!("{}", vxs::i18n::tr(&format!($($t)*))) } }
+macro_rules! eprint { ($($t:tt)*) => { ::std::eprint!("{}", vxs::i18n::tr(&format!($($t)*))) } }
+
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
 use rustyline::highlight::Highlighter;
 use rustyline::hint::Hinter;
@@ -61,7 +67,60 @@ fichiers :
                     une fonction `prompt()` y personnalise l'invite
                     (voir `help prompt-info`).
 
-Dans le REPL, tapez `help` pour l'aide en français.";
+Langue : français ou anglais selon le système (LANG) ; VXS_LANG=fr ou en l'impose.
+Dans le REPL, tapez `help` pour l'aide.";
+
+const USAGE_EN: &str = "\
+VXS (VinX Shell) — secure shell with typed values
+
+usage:
+  vxs                          starts the REPL
+  vxs [options] script.vxs [args…]
+  vxs [options] -c \"code\"
+  vxs check script.vxs         checks a script without running it
+  vxs ide [script.vxs]         built-in editor (F5 run, F6 simulate)
+  vxs trust script.vxs         approves a script after review
+  vxs untrust script.vxs       removes the approval
+  vxs trusted                  lists approved scripts
+  vxs undo [--list] [--dry-run]  undoes the last run (trash)
+  vxs build script.vxs [-o exe]  standalone executable (script and modules included)
+  vxs convert script.sh [-o x.vxs]  translates a bash script to VXS
+  vxs add <git repo>[@version] [--yes]  installs a module (vxs_modules/, vxs.lock)
+  vxs install                  installs modules exactly as in vxs.lock
+  vxs remove name              removes a module
+  vxs modules                  lists the project's modules
+  vxs chsh [--dry-run]         makes VXS your default shell (tests first)
+
+options:
+  --dry-run        shows the actions that modify the system without doing them
+  --require-trust  refuses scripts never approved (or VXS_REQUIRE_TRUST=1)
+  -l, --login      login shell: takes the settings of /etc/profile
+                   and ~/.profile (PATH, language…)
+  --no-config      REPL without configuration file (fallback)
+  -h, --help       shows this help
+  -V, --version
+
+files:
+  trash (undo)      ~/.local/state/vxs/trash (Windows: %LOCALAPPDATA%\\vxs\\trash);
+                    VXS_UNDO=0 disables it, VXS_TRASH_DAYS (7), VXS_TRASH_MAX (1gb),
+                    VXS_TRASH_RUNS (50), VXS_TRASH_DIR
+  audit log         $VXS_AUDIT_LOG, else ~/.local/state/vxs/audit.log
+                    (Windows: %LOCALAPPDATA%\\vxs\\audit.log)
+  configuration     ~/.config/vxs/config.vxs (Windows: %APPDATA%\\vxs\\config.vxs),
+                    loaded when the REPL starts, after /etc/vxs/config.vxs;
+                    a `prompt()` function there customizes the prompt
+                    (see `help prompt-info`).
+
+Language: French or English from the system (LANG); VXS_LANG=fr or en forces it.
+In the REPL, type `help` for help.";
+
+fn usage() -> &'static str {
+    if vxs::i18n::english() {
+        USAGE_EN
+    } else {
+        USAGE
+    }
+}
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("vxs : {msg}");
@@ -148,7 +207,7 @@ fn real_main() -> ExitCode {
             // shell de connexion (`chsh`, `su -l`) : même comportement
             "-l" | "--login" | "-i" => {}
             "-h" | "--help" => {
-                println!("{USAGE}");
+                ::std::println!("{}", usage());
                 return ExitCode::SUCCESS;
             }
             "-V" | "--version" => {
@@ -170,7 +229,8 @@ fn real_main() -> ExitCode {
                 None => return fail("-c attend du code"),
             },
             _ if a.starts_with('-') && a.len() > 1 => {
-                eprintln!("vxs : option inconnue {a}\n\n{USAGE}");
+                eprintln!("vxs : option inconnue {a}");
+                ::std::eprintln!("\n{}", usage());
                 return ExitCode::from(2);
             }
             _ => file = Some(a),

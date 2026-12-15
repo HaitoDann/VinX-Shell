@@ -81,6 +81,19 @@ def prompt() { "$env.USER ▸ " }
 def ll(d: path) { ls $d -> sort .name --desc }
 ```
 
+### Langue (français / anglais)
+
+Les messages, l'aide (`help`) et `vxs --help` s'affichent en français ou en
+anglais selon la langue du système : `LC_ALL`, `LC_MESSAGES` puis `LANG`
+(une valeur commençant par `fr` donne le français, toute autre l'anglais ;
+`C`/`POSIX` ne comptent pas). Sous Windows, c'est la langue de l'interface.
+`VXS_LANG=fr` ou `VXS_LANG=en` l'impose. Les mots-clés, les noms de champs et
+les données (par exemple l'état `suspendu` dans `jobs`) ne changent pas :
+un script donne le même résultat dans les deux langues.
+
+Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md)
+· English: [tutorial](docs/en/tutorial.md) · [coming from bash](docs/en/from-bash.md)
+
 ## La syntaxe en 8 règles
 
 1. **Une commande, c'est un nom suivi d'arguments** : `ls ~/docs`. Un mot qui commence par une lettre en tête de ligne est une commande. `!nom` force un programme externe (`!./build.sh`) ; l'ancienne forme `^nom` reste acceptée, mais `^` est une touche morte sur les claviers français (`^echo` devient vite « êcho »). Dans un script, `vxs check` signale un programme appelé sans `!` : une future commande de VXS du même nom prendrait sa place.
