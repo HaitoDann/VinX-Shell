@@ -21,6 +21,7 @@ pub mod ide;
 pub mod interpreter;
 pub mod jobs;
 pub mod lexer;
+pub mod login;
 pub mod modules;
 pub mod pager;
 pub mod parser;

@@ -38,6 +38,18 @@ cargo build --release
 ./target/release/vxs ide mon_script.vxs       # petit IDE dans le terminal
 ```
 
+### VXS comme shell par défaut : `vxs chsh`
+
+```bash
+vxs chsh --dry-run   # montre ce qui sera fait
+vxs chsh             # essai, ajout à /etc/shells (sudo), puis chsh
+```
+
+- À la connexion (console, ssh), VXS reprend les réglages écrits pour sh : `/etc/profile` et `~/.profile` (PATH, langue…). Comme bash, `ssh hôte commande` ne les lit pas.
+- `git push`/`git clone` vers cette machine, `scp`, `sftp`, `rsync` et les outils qui envoient des commandes sh par ssh marchent sans réglage : VXS confie à `/bin/sh` ce qui n'est pas du VXS (inscrit au journal d'audit).
+- Une erreur dans `~/.config/vxs/config.vxs` n'empêche jamais d'ouvrir la session ; `vxs --no-config` démarre sans configuration.
+- Pour revenir en arrière : `chsh -s /bin/bash`.
+
 ### L'IDE intégré : `vxs ide`
 
 Un éditeur dans le terminal, sous Linux comme sous Windows (et à travers SSH) :

@@ -41,6 +41,9 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 | git | `git log` (pager), `git add -p`, `git commit` avec vim (Ctrl-Z/`fg` dans l'éditeur) |
 | vim, less | Ctrl-Z/`fg`, enregistrement |
 
+## Fait vers la 1.0
+- Shell de connexion : profil sh repris, relais vers sh pour git/scp/sftp/rsync par ssh, `vxs --no-config`, `vxs chsh` (vérifié en vrai avec sshd).
+
 ## Décisions pour la 1.0
 - **Compatibilité stricte** : un script qui marche en 1.0 marche dans toute 1.x ; un changement cassant n'arrive qu'en 2.0, annoncé, avec un outil de conversion. La syntaxe est figée après relecture des cas ambigus, question par question.
 - **Shell de connexion** : VXS importe les réglages écrits pour sh (`/etc/profile`, `~/.profile` : PATH, langue…).

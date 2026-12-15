@@ -44,6 +44,13 @@
 - À la sortie, VXS prévient s'il reste des tâches suspendues, puis leur envoie SIGHUP : aucun programme oublié ne reste figé.
 - Limite : une tâche en arrière-plan peut encore *écrire* dans le terminal (comme dans bash), donc afficher un faux message ; `jobs` montre ce qui tourne.
 
+## VXS comme shell par défaut
+
+- **Relais vers sh** : seulement pour `vxs -c` lancé par ssh (`SSH_CONNECTION`), sans terminal, et seulement si la commande n'est pas du VXS valide ou appelle un programme serveur de git, scp, rsync ou sftp. Ces commandes ne passent pas par `needs` : c'est sans conséquence, la personne connectée par ssh peut déjà tout lancer avec ses propres droits, mais chaque relais est inscrit au journal d'audit (action `sh`). Hors ssh, ou avec un terminal, une erreur de syntaxe reste une erreur.
+- **Connexion** : `/etc/profile` et `~/.profile` sont exécutés par `/bin/sh` exactement comme le ferait bash (mêmes fichiers, mêmes droits) ; ce qu'ils affichent reste visible, un profil bloqué plus de 10 s est abandonné et la session s'ouvre quand même. Seules les variables sont reprises (pas `PWD`, `SHLVL`, `IFS`, `PS1`…).
+- **Configuration cassée** : l'erreur est affichée et l'invite s'ouvre quand même ; `vxs --no-config` démarre sans configuration. On n'est jamais enfermé dehors.
+- **`vxs chsh`** essaie d'abord une session de connexion et ne change rien si elle échoue ; il affiche la commande pour revenir en arrière ; `sudo` (ajout à `/etc/shells`) et `chsh` demandent eux-mêmes le mot de passe, VXS ne le voit jamais. Chaque étape est au journal d'audit.
+
 ## Vérifié et sain
 
 - Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification.

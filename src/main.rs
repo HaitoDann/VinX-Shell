@@ -39,11 +39,14 @@ usage :
   vxs install                  installe les modules exactement comme dans vxs.lock
   vxs remove nom               retire un module
   vxs modules                  liste les modules du projet
+  vxs chsh [--dry-run]         fait de VXS votre shell par défaut (teste avant)
 
 options :
   --dry-run        affiche les actions qui modifient le système sans les faire
   --require-trust  refuse les scripts jamais validés (ou VXS_REQUIRE_TRUST=1)
-  -l, --login      shell de connexion (accepté pour chsh et su -l)
+  -l, --login      shell de connexion : reprend les réglages de /etc/profile
+                   et ~/.profile (PATH, langue…)
+  --no-config      REPL sans fichier de configuration (secours)
   -h, --help       affiche cette aide
   -V, --version
 
@@ -85,6 +88,15 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> ExitCode {
+    // shell de connexion : les réglages écrits pour sh (PATH, langue…)
+    {
+        let raw: Vec<String> = std::env::args().collect();
+        if vxs::login::is_login(raw.first().map_or("", String::as_str), &raw[1..]) {
+            for (k, v) in vxs::login::profile_env() {
+                std::env::set_var(k, v);
+            }
+        }
+    }
     // Ctrl-C ne tue pas VXS : il interrompt l'action en cours.
     let _ = ctrlc::set_handler(|| {
         vxs::interpreter::INTERRUPTED.store(true, std::sync::atomic::Ordering::SeqCst)
@@ -107,6 +119,7 @@ fn real_main() -> ExitCode {
         Some("untrust") => return cmd_trust(&argv[1..], false),
         Some("trusted") => return cmd_trusted(),
         Some("undo") => return cmd_undo(&argv[1..]),
+        Some("chsh") => return cmd_chsh(&argv[1..]),
         Some("ide") => {
             return match vxs::ide::run(argv.get(1).map(PathBuf::from)) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -118,6 +131,7 @@ fn real_main() -> ExitCode {
 
     let mut args = argv.into_iter();
     let mut dry_run = false;
+    let mut no_config = false;
     let mut require_trust = std::env::var("VXS_REQUIRE_TRUST").is_ok_and(|v| v == "1");
     let mut code: Option<String> = None;
     let mut file: Option<String> = None;
@@ -130,6 +144,7 @@ fn real_main() -> ExitCode {
         match a.as_str() {
             "--dry-run" => dry_run = true,
             "--require-trust" => require_trust = true,
+            "--no-config" => no_config = true,
             // shell de connexion (`chsh`, `su -l`) : même comportement
             "-l" | "--login" | "-i" => {}
             "-h" | "--help" => {
@@ -141,6 +156,16 @@ fn real_main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "-c" => match args.next() {
+                // git, scp, rsync… par ssh : leur commande est en syntaxe sh
+                Some(c)
+                    if vxs::login::needs_sh(
+                        &c,
+                        vxs::login::over_ssh(),
+                        std::io::IsTerminal::is_terminal(&std::io::stdin()),
+                    ) =>
+                {
+                    return relay_to_sh(&c);
+                }
                 Some(c) => code = Some(c),
                 None => return fail("-c attend du code"),
             },
@@ -207,7 +232,7 @@ fn real_main() -> ExitCode {
             }
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         },
-        (None, None) => return repl(it),
+        (None, None) => return repl(it, no_config),
     };
     match it.run_source(&src, mode) {
         Ok(()) => ExitCode::SUCCESS,
@@ -843,7 +868,7 @@ fn prompt(it: &mut Interpreter) -> String {
     vxs::prompt::info(it).render(vxs::prompt::color_enabled())
 }
 
-fn repl(mut it: Interpreter) -> ExitCode {
+fn repl(mut it: Interpreter, no_config: bool) -> ExitCode {
     let mut rl: Editor<VxsHelper, DefaultHistory> = match Editor::new() {
         Ok(r) => r,
         Err(e) => {
@@ -872,10 +897,25 @@ fn repl(mut it: Interpreter) -> ExitCode {
     // configuration du système (/etc/vxs/config.vxs), puis celle de l'utilisateur
     let system = cfg!(unix).then(|| PathBuf::from("/etc/vxs/config.vxs"));
     let user = vxs::platform::config_dir().map(|d| d.join("config.vxs"));
-    for cfg in [system, user].into_iter().flatten() {
+    let configs = if no_config {
+        vec![]
+    } else {
+        vec![system, user]
+    };
+    for cfg in configs.into_iter().flatten() {
         if let Ok(src) = std::fs::read_to_string(&cfg) {
             if let Err(e) = it.run_source(&src, Mode::Interactive) {
                 eprintln!("{}", e.render(&src, &cfg.display().to_string()));
+                // la session s'ouvre quand même : on n'est jamais bloqué dehors
+                let what = if e.kind == ErrorKind::Syntax {
+                    "est ignoré"
+                } else {
+                    "est ignoré à partir de cette erreur"
+                };
+                eprintln!(
+                    "vxs : {} {what} ; `vxs --no-config` démarre sans configuration",
+                    cfg.display()
+                );
             }
         }
     }
@@ -972,5 +1012,136 @@ fn repl(mut it: Interpreter) -> ExitCode {
     if let Some(h) = &hist {
         let _ = rl.save_history(h);
     }
+    ExitCode::SUCCESS
+}
+
+/// Commande sh reçue par ssh (git, scp, rsync…) : confiée à `/bin/sh`,
+/// et inscrite au journal d'audit.
+fn relay_to_sh(code: &str) -> ExitCode {
+    let r = audited("sh", &[code.to_string()], || {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", code])
+            .status()
+            .map_err(|e| vxs::error::VxsError::new(ErrorKind::Command, format!("/bin/sh : {e}")))
+    });
+    match r {
+        Ok(st) => ExitCode::from(st.code().unwrap_or(1).clamp(0, 255) as u8),
+        Err(e) => fail(e),
+    }
+}
+
+/// `vxs chsh [--dry-run] [--yes]` : fait de VXS le shell par défaut, après
+/// avoir vérifié qu'il démarre bien en shell de connexion.
+fn cmd_chsh(args: &[String]) -> ExitCode {
+    let dry = args.iter().any(|a| a == "--dry-run");
+    let yes = args.iter().any(|a| a == "--yes" || a == "-y");
+    if let Some(a) = args
+        .iter()
+        .find(|a| !matches!(a.as_str(), "--dry-run" | "--yes" | "-y"))
+    {
+        return fail(format!(
+            "chsh : option inconnue {a} (usage : vxs chsh [--dry-run] [--yes])"
+        ));
+    }
+    if cfg!(windows) {
+        return fail("chsh : Windows n'a pas de shell de connexion à changer ; lancez `vxs` depuis Windows Terminal (voir INSTALL_WINDOWS.md)");
+    }
+    let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
+        Ok(p) => p,
+        Err(e) => return fail(format!("chsh : emplacement de vxs introuvable : {e}")),
+    };
+    let exe_s = exe.display().to_string();
+    let old = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
+    if old == exe_s {
+        println!("VXS est déjà votre shell par défaut ({exe_s}).");
+        return ExitCode::SUCCESS;
+    }
+    // 1. essai : VXS démarre-t-il en shell de connexion ?
+    print!("1. essai d'une session de connexion… ");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let test = std::process::Command::new(&exe)
+        .args(["-l", "-c", "print \"vxs-ok\""])
+        .stdin(std::process::Stdio::null())
+        .output();
+    match test {
+        Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "vxs-ok" => println!("réussi"),
+        Ok(o) => {
+            println!("échec");
+            eprint!("{}", String::from_utf8_lossy(&o.stderr));
+            return fail("chsh : rien n'a été changé");
+        }
+        Err(e) => {
+            return fail(format!(
+                "chsh : essai impossible : {e} ; rien n'a été changé"
+            ))
+        }
+    }
+    let listed = std::fs::read_to_string("/etc/shells")
+        .map(|t| t.lines().any(|l| l.trim() == exe_s))
+        .unwrap_or(false);
+    println!(
+        "2. /etc/shells : {}",
+        if listed {
+            "VXS y figure déjà"
+        } else {
+            "VXS sera ajouté (sudo, mot de passe demandé)"
+        }
+    );
+    println!("3. chsh -s {exe_s} (mot de passe demandé)");
+    println!("   pour revenir en arrière : chsh -s {old}");
+    if dry {
+        println!("(--dry-run : rien n'a été changé)");
+        return ExitCode::SUCCESS;
+    }
+    if !yes {
+        print!("Faire de VXS votre shell par défaut ? [o/N] ");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "o" | "O" | "oui" | "y" | "yes") {
+            println!("Rien n'a été changé.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    let run = |action: &str, prog: &str, argv: &[&str]| {
+        let owned: Vec<String> = std::iter::once(prog.to_string())
+            .chain(argv.iter().map(|a| a.to_string()))
+            .collect();
+        audited(action, &owned, || {
+            let st = std::process::Command::new(prog)
+                .args(argv)
+                .status()
+                .map_err(|e| {
+                    vxs::error::VxsError::new(ErrorKind::Command, format!("{prog} : {e}"))
+                })?;
+            if st.success() {
+                Ok(())
+            } else {
+                Err(vxs::error::VxsError::new(
+                    ErrorKind::Command,
+                    format!("`{prog}` a échoué"),
+                ))
+            }
+        })
+    };
+    if !listed {
+        if let Err(e) = run(
+            "chsh",
+            "sudo",
+            &[
+                "sh",
+                "-c",
+                "printf '%s\\n' \"$1\" >> /etc/shells",
+                "sh",
+                &exe_s,
+            ],
+        ) {
+            return fail(e);
+        }
+    }
+    if let Err(e) = run("chsh", "chsh", &["-s", &exe_s]) {
+        return fail(e);
+    }
+    println!("VXS sera votre shell à la prochaine connexion. Pour revenir : chsh -s {old}");
     ExitCode::SUCCESS
 }
