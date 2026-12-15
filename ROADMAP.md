@@ -62,3 +62,7 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 6. Programmes externes : nouveau préfixe `!` (`!git status`), sans touche morte sur clavier français ; `^` reste accepté. `vxs check` signale un programme appelé sans préfixe dans un script ; une 1.x n'ajoute pas de commande qui cache un programme courant.
 7. Champ facultatif : `$conf.port?` vaut `null` s'il manque ; `?? 8080` donne une valeur par défaut. Sans `?`, l'erreur reste.
 8. `if` donne une valeur : `let x = if $a { 1 } else { 2 }`.
+9. Position dans une liste : `$l.0`, `$l.-1` (dernier), `$l.5?` (null si absent).
+10. Listes : virgules obligatoires `[1, 2, 3]`.
+11. Décimaux : toujours affichés avec un point (`1.0`), arrondis à 15 chiffres significatifs (`0.3`).
+12. Comparer deux types différents est une erreur (`"5" == 5`), sauf avec `null`.
