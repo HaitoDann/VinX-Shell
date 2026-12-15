@@ -20,11 +20,16 @@ fn run(env: &[(&str, &str)], args: &[&str]) -> (String, String) {
 
 #[test]
 fn francais_par_defaut() {
-    let (_, e) = run(&[], &["-c", "print (1 / 0)"]);
-    assert!(e.starts_with("erreur de type : division par zéro"), "{e}");
+    // sans variable, Windows suit la langue de son interface
+    if cfg!(unix) {
+        let (_, e) = run(&[], &["-c", "print (1 / 0)"]);
+        assert!(e.starts_with("erreur de type : division par zéro"), "{e}");
+    }
     // C / POSIX ne choisissent pas de langue
-    let (_, e) = run(&[("LANG", "C.UTF-8")], &["-c", "print (1 / 0)"]);
-    assert!(e.starts_with("erreur de type"), "{e}");
+    if cfg!(unix) {
+        let (_, e) = run(&[("LANG", "C.UTF-8")], &["-c", "print (1 / 0)"]);
+        assert!(e.starts_with("erreur de type"), "{e}");
+    }
     let (_, e) = run(&[("LANG", "fr_FR.UTF-8")], &["-c", "print (1 / 0)"]);
     assert!(e.starts_with("erreur de type"), "{e}");
 }
@@ -76,11 +81,11 @@ fn aide_et_usage() {
     let (b, _) = run(&en, &["-c", "help syntaxe"]);
     assert_eq!(a, b);
     assert!(a.starts_with("VXS basics"));
-    let (o, _) = run(&[], &["-c", "help syntax"]);
+    let (o, _) = run(&[("VXS_LANG", "fr")], &["-c", "help syntax"]);
     assert!(o.starts_with("Les bases de VXS"), "{o}");
     let (o, _) = run(&en, &["--help"]);
     assert!(o.contains("secure shell with typed values"), "{o}");
-    let (o, _) = run(&[], &["--help"]);
+    let (o, _) = run(&[("VXS_LANG", "fr")], &["--help"]);
     assert!(o.contains("shell sécurisé à valeurs typées"), "{o}");
 }
 

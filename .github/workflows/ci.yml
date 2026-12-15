@@ -5,6 +5,8 @@ on:
   pull_request:
 
 env:
+  # les tests vérifient les messages en français (la langue par défaut)
+  VXS_LANG: fr
   CARGO_TERM_COLOR: always
 
 jobs:
