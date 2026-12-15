@@ -52,3 +52,13 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 - **Langues** : français et anglais, selon la langue du système.
 - **Windows** : fourni mais marqué « expérimental » en 1.0, limites écrites ; Linux est la cible.
 - **Audit externe** : plus tard ; la 1.0 le dit clairement et s'appuie sur les tests et le fuzzing.
+
+## Syntaxe 1.0 : décisions (à implémenter)
+1. Pipeline : `->` (forme officielle) et `|` gardés tous les deux.
+2. Langage et noms de champs en anglais ; seuls messages et aide sont traduits.
+3. Tailles : `kb/mb/gb` = puissances de 1 000, `kib/mib/gib` = 1 024.
+4. Calcul dans un texte : `"Total : $($n * 2)"` ; le résultat reste une seule chaîne.
+5. Division : `7 / 2` = 3.5 ; division entière avec `//`.
+6. Programmes externes : nouveau préfixe `!` (`!git status`), sans touche morte sur clavier français ; `^` reste accepté. `vxs check` signale un programme appelé sans préfixe dans un script ; une 1.x n'ajoute pas de commande qui cache un programme courant.
+7. Champ facultatif : `$conf.port?` vaut `null` s'il manque ; `?? 8080` donne une valeur par défaut. Sans `?`, l'erreur reste.
+8. `if` donne une valeur : `let x = if $a { 1 } else { 2 }`.
