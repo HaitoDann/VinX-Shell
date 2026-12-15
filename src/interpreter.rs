@@ -2033,6 +2033,7 @@ impl Interpreter {
                 for p in parts {
                     match p {
                         StrPart::Lit(l) => s.push_str(l),
+                        StrPart::Code { .. } => unreachable!("transformé en Concat"),
                         StrPart::Var { name, path, span } => {
                             let mut v = self.var(name, *span)?;
                             for f in path {
@@ -2106,6 +2107,26 @@ impl Interpreter {
                             format!("opérateur {op:?} impossible sur {}", v.type_name()),
                         )))
                     }
+                }
+            }
+            ExprKind::If(stmt) => self.last_value(stmt)?,
+            ExprKind::Concat(pieces) => {
+                let mut s = String::new();
+                let mut secret = false;
+                for p in pieces {
+                    match self.expr(p, row)? {
+                        Value::Secret(x) => {
+                            secret = true;
+                            s.push_str(x.expose());
+                        }
+                        Value::String(t) => s.push_str(&t),
+                        v => s.push_str(&v.to_string()),
+                    }
+                }
+                if secret {
+                    Value::Secret(crate::value::Secret::derived(s))
+                } else {
+                    Value::String(s)
                 }
             }
             ExprKind::Try(inner) => match self.expr(inner, row) {
@@ -2325,6 +2346,51 @@ fn overflow() -> VxsError {
     VxsError::new(ErrorKind::Type, "dépassement de capacité entière")
 }
 
+/// Division entière arrondie vers le bas (`-7 // 2` = -4).
+fn floor_div(a: i64, b: i64) -> Option<i64> {
+    let q = a.checked_div(b)?;
+    Some(if (a % b != 0) && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    })
+}
+
+/// `==` et `!=` : deux types différents ne se comparent pas en silence
+/// (`"5" == 5` est une erreur) ; `null` se compare à tout, les nombres
+/// entre eux, un texte avec un chemin ou un secret.
+fn comparable<'a>(l: &'a Value, r: &Value) -> Result<&'a Value> {
+    use Value::*;
+    let ok = l.type_name() == r.type_name()
+        || matches!(
+            (l, r),
+            (Nothing, _)
+                | (_, Nothing)
+                | (Int(_), Float(_))
+                | (Float(_), Int(_))
+                | (String(_), Path(_) | Secret(_))
+                | (Path(_) | Secret(_), String(_))
+        );
+    if ok {
+        return Ok(l);
+    }
+    let hint = match (l, r) {
+        (String(_), Int(_)) | (Int(_), String(_)) => " ; convertissez d'abord avec `into int`",
+        (String(_), Float(_)) | (Float(_), String(_)) => {
+            " ; convertissez d'abord avec `into float`"
+        }
+        _ => "",
+    };
+    Err(VxsError::new(
+        ErrorKind::Type,
+        format!(
+            "impossible de comparer {} et {}{hint}",
+            l.type_name(),
+            r.type_name()
+        ),
+    ))
+}
+
 fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
     use Value::*;
     let type_err = |l: &Value, r: &Value| {
@@ -2338,8 +2404,8 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
         )
     };
     Ok(match op {
-        BinOp::Eq => Bool(l.equals(&r)),
-        BinOp::Ne => Bool(!l.equals(&r)),
+        BinOp::Eq => Bool(comparable(&l, &r)?.equals(&r)),
+        BinOp::Ne => Bool(!comparable(&l, &r)?.equals(&r)),
         BinOp::Lt => Bool(l.compare(&r)?.is_lt()),
         BinOp::Le => Bool(l.compare(&r)?.is_le()),
         BinOp::Gt => Bool(l.compare(&r)?.is_gt()),
@@ -2393,12 +2459,30 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
         },
         BinOp::Div => match (&l, &r) {
             (_, Int(0)) => return Err(VxsError::new(ErrorKind::Type, "division par zéro")),
-            (Int(a), Int(b)) => Int(a.checked_div(*b).ok_or_else(overflow)?),
+            (_, Float(z)) if *z == 0.0 => {
+                return Err(VxsError::new(ErrorKind::Type, "division par zéro"))
+            }
+            // résultat exact : 7 / 2 = 3.5 (`//` pour la division entière)
+            (Int(a), Int(b)) => Float(*a as f64 / *b as f64),
             (Size(a), Int(b)) if *b > 0 => Size(a / *b as u64),
+            (Size(a), Size(b)) if *b > 0 => Float(*a as f64 / *b as f64),
             (Duration(a), Int(b)) => Duration(a / b),
             (Float(a), Float(b)) => Float(a / b),
             (Int(a), Float(b)) => Float(*a as f64 / b),
             (Float(a), Int(b)) => Float(a / *b as f64),
+            _ => return Err(type_err(&l, &r)),
+        },
+        BinOp::IntDiv => match (&l, &r) {
+            (_, Int(0)) => return Err(VxsError::new(ErrorKind::Type, "division par zéro")),
+            (_, Float(z)) if *z == 0.0 => {
+                return Err(VxsError::new(ErrorKind::Type, "division par zéro"))
+            }
+            (Int(a), Int(b)) => Int(floor_div(*a, *b).ok_or_else(overflow)?),
+            (Size(a), Int(b)) if *b > 0 => Size(a / *b as u64),
+            (Size(a), Size(b)) if *b > 0 => Int((a / b) as i64),
+            (Float(a), Float(b)) => Float((a / b).floor()),
+            (Int(a), Float(b)) => Float((*a as f64 / b).floor()),
+            (Float(a), Int(b)) => Float((a / *b as f64).floor()),
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::Rem => match (&l, &r) {

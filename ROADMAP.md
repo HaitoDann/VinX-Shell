@@ -53,7 +53,7 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 - **Windows** : fourni mais marqué « expérimental » en 1.0, limites écrites ; Linux est la cible.
 - **Audit externe** : plus tard ; la 1.0 le dit clairement et s'appuie sur les tests et le fuzzing.
 
-## Syntaxe 1.0 : décisions (à implémenter)
+## Syntaxe 1.0 : décisions (appliquées)
 1. Pipeline : `->` (forme officielle) et `|` gardés tous les deux.
 2. Langage et noms de champs en anglais ; seuls messages et aide sont traduits.
 3. Tailles : `kb/mb/gb` = puissances de 1 000, `kib/mib/gib` = 1 024.

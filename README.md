@@ -71,8 +71,8 @@ Le dossier `editors/vscode` contient une extension sans dépendance : coloration
 - **Grands tableaux navigables** : un tableau plus haut que le terminal s'ouvre dans une vue défilante (↑↓/jk, PgUp/PgDn, ←→, `/` recherche, `n` suivant, `q` quitter). `VXS_PAGER=0` désactive.
 - **Historique structuré** : `history` rend un tableau {date, command, dir, duration, status} ; `history 20`, `history --here` (dossier courant), `history --failed`. Les secrets y sont masqués ; fichier `~/.local/state/vxs/history.jsonl` (ou `VXS_HISTORY_FILE`), droits 600.
 - **Coloration** : commandes intégrées, programmes trouvés et commandes introuvables (rouge) se distinguent ; tailles et durées (`5mb`, `30s`), champs (`.size`), pipeline `->`, verbes de `needs`, fonctions définies avec `def`, `secret`/`reveal` et le `^` des programmes ont chacun leur couleur ; `{ ( [` changent de teinte selon leur profondeur ; une variable jamais définie (`$recent` au lieu de `$recents`) est soulignée en rouge pendant la frappe.
-- **Ctrl-Z, `jobs`, `fg`, `bg`** (Linux) : Ctrl-Z suspend le programme au premier plan (vim, less, un long `^make`…) et rend l'invite ; `jobs` liste les tâches, `fg` en reprend une, `bg` la laisse continuer en arrière-plan (sa fin est annoncée avant l'invite). `exit` prévient s'il reste des tâches suspendues. Concerne les programmes externes lancés au premier plan du REPL, pas les scripts ni les commandes intégrées ; `VXS_JOBS=0` désactive.
-- **Échec d'un programme** : dans le REPL, un programme externe qui se termine en échec (`^grep` sans résultat, Ctrl-C à l'invite de `sudo`, session `ssh` dont la dernière commande a échoué) a déjà expliqué pourquoi ; VXS ajoute seulement une ligne discrète `↳ sudo : code 1` et l'invite affiche le code. Le reste de la ligne n'est pas exécuté, `try` l'attrape toujours, et un script s'arrête avec le message complet.
+- **Ctrl-Z, `jobs`, `fg`, `bg`** (Linux) : Ctrl-Z suspend le programme au premier plan (vim, less, un long `!make`…) et rend l'invite ; `jobs` liste les tâches, `fg` en reprend une, `bg` la laisse continuer en arrière-plan (sa fin est annoncée avant l'invite). `exit` prévient s'il reste des tâches suspendues. Concerne les programmes externes lancés au premier plan du REPL, pas les scripts ni les commandes intégrées ; `VXS_JOBS=0` désactive.
+- **Échec d'un programme** : dans le REPL, un programme externe qui se termine en échec (`!grep` sans résultat, Ctrl-C à l'invite de `sudo`, session `ssh` dont la dernière commande a échoué) a déjà expliqué pourquoi ; VXS ajoute seulement une ligne discrète `↳ sudo : code 1` et l'invite affiche le code. Le reste de la ligne n'est pas exécuté, `try` l'attrape toujours, et un script s'arrête avec le message complet.
 - **Suggestions** : `prnit 3` → « vouliez-vous dire `print` ? », aussi pour les variables (`$nmo` → `$nom`), les champs et `vxs check`.
 - **Fichier de configuration** `~/.config/vxs/config.vxs` (Windows : `%APPDATA%\vxs\config.vxs`), exécuté au démarrage du REPL. Il peut définir des fonctions et une invite :
 
@@ -83,7 +83,7 @@ def ll(d: path) { ls $d -> sort .name --desc }
 
 ## La syntaxe en 8 règles
 
-1. **Une commande, c'est un nom suivi d'arguments** : `ls ~/docs`. Un mot qui commence par une lettre en tête de ligne est une commande. `^nom` force un programme externe (`^./build.sh`).
+1. **Une commande, c'est un nom suivi d'arguments** : `ls ~/docs`. Un mot qui commence par une lettre en tête de ligne est une commande. `!nom` force un programme externe (`!./build.sh`) ; l'ancienne forme `^nom` reste acceptée, mais `^` est une touche morte sur les claviers français (`^echo` devient vite « êcho »). Dans un script, `vxs check` signale un programme appelé sans `!` : une future commande de VXS du même nom prendrait sa place.
 2. **`let` crée une variable, `$` la lit** : `let nom = "Ana"`, puis `print $nom`. `let mut` la rend modifiable (`n = $n + 1`). Pour un champ : `$f.size`.
 3. **Interpolation** : `"Bonjour $nom"`, `"$f.name"`, ou `"${nom}.txt"` pour coller du texte juste après. Le résultat reste une seule chaîne. `\$` écrit un dollar. Les guillemets simples `'…'` n'interpolent pas.
 4. **`->` transmet une valeur** à l'étape suivante, sur une ou plusieurs lignes (`|` reste accepté) :
@@ -220,7 +220,15 @@ Le reste n'est **jamais deviné** : `$(…)`, `$1`, `&&`, fonctions, `while`, `c
 
 ### Interpolation
 
-`"$x"`, `"$x.champ"` et `"${x}"` acceptent seulement des variables. Pour une expression, passez d'abord par `let`.
+`"$x"`, `"$x.champ"` et `"${x}"` insèrent une variable ; `"$( … )"` insère le résultat d'un calcul : `"Total : $($n * 2) fichiers"`, `"$(ls | length) éléments"`. Le résultat reste toujours une seule chaîne, jamais redécoupée. `\$` écrit un dollar.
+
+### Calculs et comparaisons
+
+- `7 / 2` vaut `3.5` (division exacte) ; `7 // 2` vaut `3` (division entière, arrondie vers le bas : `-7 // 2` = `-4`). `10mb / 2` reste une taille.
+- Un décimal s'affiche toujours avec un point (`3.0`) et arrondi à 15 chiffres (`0.1 + 0.2` affiche `0.3`).
+- Comparer deux types différents est une erreur (`"5" == 5` : convertissez avec `into int`), sauf avec `null` ; un entier se compare à un décimal.
+- `if` donne une valeur : `let taille = if $f.size > 1gb { "gros" } else { "petit" }`.
+- Élément d'une liste par sa position : `$l.0`, `$l.-1` (le dernier) ; `$l.9?` vaut `null` s'il n'existe pas, et `$conf.port? ?? 8080` donne une valeur par défaut.
 
 ### Littéraux
 
@@ -285,12 +293,12 @@ Les valeurs circulent **élément par élément** : une étape ne reçoit pas to
 open gros.log -> lines -> where ($it -> contains "ERROR") -> first 10   # s'arrête au 10e résultat
 range 1 10000000000 -> where $it % 7 == 0 -> first 3                    # aucun tableau géant
 ls ~ --recursive -> where .size > 1gb -> first 5                         # les dossiers sont lus au fur et à mesure
-^journalctl -f -> lines -> where ($it -> contains "sshd")                # sortie lue en direct
+!journalctl -f -> lines -> where ($it -> contains "sshd")                # sortie lue en direct
 for ligne in (open gros.csv -> where .montant > 1000) { … }              # un record à la fois
 ```
 
-- **Produisent un flux** : `range`, `ls --recursive`, `open` d'un `.csv`/`.tsv`, `open fichier -> lines`, `^programme -> lines`.
-- **Lisent un flux sans tout garder** : `where`, `each`, `first`, `length`, `sum`, la boucle `for … in ( … )`. Un programme externe dont on n'a plus besoin (`^yes -> lines -> first 3`) est arrêté.
+- **Produisent un flux** : `range`, `ls --recursive`, `open` d'un `.csv`/`.tsv`, `open fichier -> lines`, `!programme -> lines`.
+- **Lisent un flux sans tout garder** : `where`, `each`, `first`, `length`, `sum`, la boucle `for … in ( … )`. Un programme externe dont on n'a plus besoin (`!yes -> lines -> first 3`) est arrêté.
 - **Ont besoin de tout** : `sort`, `group-by`, `reverse`, `uniq`, etc. Elles reçoivent alors la liste complète, comme avant. Le résultat d'un pipeline est toujours le même qu'avec une liste.
 - Les éléments ne sont calculés que si on en a besoin : dans `range 1 100 -> each { print $it } -> first 2`, seuls 1 et 2 sont affichés.
 - À l'affichage, les valeurs simples (lignes de texte, nombres) sortent au fil de l'eau ; un tableau est affiché en entier pour aligner ses colonnes.
@@ -300,7 +308,7 @@ for ligne in (open gros.csv -> where .montant > 1000) { … }              # un 
 `each --parallel` traite plusieurs éléments en même temps (un par cœur, ou `--parallel 4` pour en fixer le nombre) :
 
 ```
-ls *.jpg -> each --parallel { ^convert $it.name -resize 50% ("petit-" + $it.name) }
+ls *.jpg -> each --parallel { !convert $it.name -resize 50% ("petit-" + $it.name) }
 $sites -> each --parallel 8 url { http get $url --full -> select .status }
 ```
 
@@ -310,7 +318,7 @@ Les affichages et les résultats gardent l'ordre de la liste. La première erreu
 
 - Leur sortie est capturée comme `string` quand elle est utilisée (`let`, `( … )`, `->`), sinon elle s'affiche directement.
 - `-> lines` transforme ce texte en liste. Placé juste après un programme, il lit sa sortie ligne à ligne (flux), sans attendre qu'il se termine.
-- Des programmes qui se suivent (`^seq 1 1000000 -> ^grep 7 -> ^wc -l`) sont reliés directement par des tubes du système. Les données circulent en continu, sans être gardées en mémoire. Si l'un d'eux échoue, c'est une erreur (comme `set -o pipefail` en bash).
+- Des programmes qui se suivent (`!seq 1 1000000 -> !grep 7 -> !wc -l`) sont reliés directement par des tubes du système. Les données circulent en continu, sans être gardées en mémoire. Si l'un d'eux échoue, c'est une erreur (comme `set -o pipefail` en bash).
 - Dans le REPL, Tab complète les commandes (y compris après `->`), les chemins, les `$variables` et les `--options` des commandes intégrées.
 - Conversion des valeurs passées en argument : un `path` devient un chemin absolu, un `size` un nombre d'octets. Une liste ou un record provoque une erreur.
 
@@ -375,14 +383,14 @@ vxs undo --list          # les exécutions gardées
 - `rm` déplace l'élément dans la corbeille ; `save --force` et `cp --force` gardent l'ancien contenu (le fichier est réécrit sur place, ses droits sont conservés) ; `save --append` note la taille d'origine ; un fichier créé est retiré par `undo`.
 - **Rien n'est écrasé** : si un fichier a été recréé ou modifié depuis, `undo` le laisse et le signale.
 - Réglages : `VXS_TRASH_DAYS` (conservation, 7 jours), `VXS_TRASH_MAX` (taille, `1gb` ; un élément plus gros est supprimé définitivement, avec un avertissement), `VXS_TRASH_RUNS` (50 exécutions), `VXS_TRASH_DIR` (emplacement, par défaut `~/.local/state/vxs/trash`, `%LOCALAPPDATA%\vxs\trash` sous Windows), `VXS_UNDO=0` pour désactiver.
-- Les programmes externes (`^rm`, `^git`…) ne passent pas par la corbeille : seules les commandes de VXS sont annulables.
+- Les programmes externes (`!rm`, `!git`…) ne passent pas par la corbeille : seules les commandes de VXS sont annulables.
 
 ## Secrets
 
 ```vxs
 let jeton = (secret --env API_TOKEN)          # ou secret "…", secret --ask "Mot de passe ?"
 http get https://api.exemple.com --headers {Authorization: "Bearer $jeton"}
-^mysql -u admin --password $mdp
+!mysql -u admin --password $mdp
 print $jeton                                  # ******
 ```
 
@@ -470,7 +478,7 @@ script lu (et signé par `vxs trust`).
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
 - Pas de contrôle des tâches (Ctrl-Z, `bg`, `fg`).
-- Sous Windows, dans `^a -> ^b`, un programme qui écrit encore alors que le suivant a fini de lire est compté comme un échec.
+- Sous Windows, dans `!a -> !b`, un programme qui écrit encore alors que le suivant a fini de lire est compté comme un échec.
 - L'interpolation n'accepte que des variables.
 - `http` n'utilise pas `NO_PROXY`.
 

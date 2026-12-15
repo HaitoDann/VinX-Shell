@@ -117,11 +117,11 @@ Pipelines en flux
   Les éléments circulent un par un : mémoire constante, arrêt anticipé.
   open gros.log -> lines -> where ($it -> contains \"ERR\") -> first 10
   range 1 10000000000 -> where $it % 7 == 0 -> first 3
-  ^journalctl -f -> lines -> where ($it -> contains \"sshd\")
+  !journalctl -f -> lines -> where ($it -> contains \"sshd\")
   for l in (open ventes.csv -> where .montant > 100) { print $l.client }
 
   Produisent un flux : range, ls --recursive, open x.csv/.tsv,
-                       open fichier -> lines, ^programme -> lines
+                       open fichier -> lines, !programme -> lines
   Lisent un flux     : where, each, first, length, sum, for
   Ont besoin de tout : sort, group-by, reverse… (ils reçoivent la liste)
 
@@ -143,7 +143,12 @@ Les bases de VXS
   # commentaire
 Un pipeline peut continuer à la ligne suivante en commençant par ->.
 .champ : champ de l'élément courant (dans where, each, sort, select).
-Les opérateurs s'entourent d'espaces : $x > 3. ^nom force un programme externe.
+Les opérateurs s'entourent d'espaces : $x > 3. !nom force un programme externe (^nom aussi).
+  \"Total : $($n * 2)\"           un calcul dans un texte
+  let t = if $a { 1 } else { 2 }  if donne une valeur
+  $l.0  $l.-1  $c.port?         élément par position, dernier ; ? : null s'il manque
+  7 / 2 = 3.5   7 // 2 = 3      division exacte, division entière
+Comparer deux types différents (\"5\" == 5) est une erreur, sauf avec null.
 Types : int (42), float (1.5), size (10kb, 2mb, 1kib), duration (500ms, 30s, 5min, 2h, 7d),
 date (now, now - 7d), string, path (~/a, ./b, /c), bool, null, list ([1, 2]),
 record ({nom: \"a\", n: 1}).",

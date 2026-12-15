@@ -487,6 +487,18 @@ impl Checker<'_> {
             if builtins::lookup(&c.name).is_some() {
                 return;
             }
+            // programme sans `!` : une future commande de VXS du même nom
+            // prendrait sa place sans prévenir
+            if (self.resolve)(&c.name) == CommandKind::External {
+                self.diag(
+                    Severity::Info,
+                    format!(
+                        "programme `{0}` appelé sans `!` : écrivez `!{0}` pour qu'il reste toujours ce programme",
+                        c.name
+                    ),
+                    c.span,
+                );
+            }
         }
         if (self.resolve)(&c.name) == CommandKind::Unknown {
             let known: Vec<String> = crate::builtins::all_names()
@@ -583,6 +595,8 @@ impl Checker<'_> {
                 self.expr(r);
             }
             ExprKind::Sub(p) => self.pipeline(p),
+            ExprKind::If(s) => self.stmt(s, false),
+            ExprKind::Concat(pieces) => pieces.iter().for_each(|p| self.expr(p)),
         }
     }
 }
@@ -807,7 +821,7 @@ mod tests {
 
     #[test]
     fn needs_block_is_checked() {
-        let r = run("needs {\n    read ./docs\n    run git\n}\nls ./docs\nmkdir ./x\ngit log");
+        let r = run("needs {\n    read ./docs\n    run git\n}\nls ./docs\nmkdir ./x\n!git log");
         let m = messages(&r);
         assert!(
             m.iter().any(|x| x.contains("`./x`") && x.contains("write")),
@@ -815,6 +829,9 @@ mod tests {
         );
         assert!(!m.iter().any(|x| x.contains("git")), "{m:?}");
         assert!(run("needs all\nmkdir ./x").diagnostics.is_empty());
+        // sans `!`, un programme est signalé (une future commande pourrait le cacher)
+        let m = messages(&run("needs {\n    run git\n}\ngit log"));
+        assert!(m.iter().any(|x| x.contains("écrivez `!git`")), "{m:?}");
     }
 
     #[test]

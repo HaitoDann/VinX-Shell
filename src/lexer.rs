@@ -25,6 +25,11 @@ pub enum StrPart {
         path: Vec<String>,
         span: Span,
     },
+    /// `$( expression )` : le code et la position de son premier caractère.
+    Code {
+        src: String,
+        start: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,6 +251,45 @@ impl<'a> Lexer<'a> {
                             "échappement inconnu (autorisés : \\n \\t \\0 \\\\ \\\" \\{ \\} \\$)",
                             Span::new(self.pos.saturating_sub(2), self.pos),
                         )),
+                    });
+                }
+                '$' if self.peek() == Some('(') => {
+                    let open = self.pos - 1;
+                    self.bump();
+                    let start = self.pos;
+                    let mut depth = 1usize;
+                    let mut quote: Option<char> = None;
+                    loop {
+                        let Some(c) = self.bump() else {
+                            return Err(VxsError::at(
+                                ErrorKind::Syntax,
+                                "`)` attendu pour fermer `$(…)`",
+                                Span::new(open, self.pos),
+                            ));
+                        };
+                        match (quote, c) {
+                            (Some(_), '\\') => {
+                                self.bump();
+                            }
+                            (Some(q), c) if c == q => quote = None,
+                            (Some(_), _) => {}
+                            (None, '"' | '\'') => quote = Some(c),
+                            (None, '(') => depth += 1,
+                            (None, ')') => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !lit.is_empty() {
+                        parts.push(StrPart::Lit(std::mem::take(&mut lit)));
+                    }
+                    parts.push(StrPart::Code {
+                        src: self.src[start..self.pos - 1].to_string(),
+                        start,
                     });
                 }
                 '$' if self.peek() == Some('{') || self.peek().is_some_and(is_ident_start) => {

@@ -744,7 +744,7 @@ fn stage(ctx: &Ctx, ws: &[Word], alone: bool, first: bool) -> Result<String, Fai
         n if n.contains('/') || n.chars().all(|c| c.is_alphanumeric() || "-_.+".contains(c)) => {
             let a = args.iter().map(|w| ctx.value(w)).collect::<Vec<_>>();
             Ok(format!(
-                "^{n}{}{}",
+                "!{n}{}{}",
                 if a.is_empty() { "" } else { " " },
                 a.join(" ")
             ))

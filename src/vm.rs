@@ -465,6 +465,8 @@ impl Compiler {
             ExprKind::Interp(parts) => {
                 for p in parts {
                     match p {
+                        // jamais présent : le parseur en fait un `Concat`
+                        StrPart::Code { .. } => return None,
                         StrPart::Lit(l) => {
                             let k = self.konst(Value::String(l.clone()));
                             self.emit(Op::Const(k));
@@ -537,6 +539,8 @@ impl Compiler {
                     UnOp::Not => Op::Not(sp),
                 });
             }
+            // `if` comme valeur : interprété
+            ExprKind::If(_) | ExprKind::Concat(_) => return None,
             ExprKind::Try(inner) => {
                 let t = self.emit(Op::TryStart(0));
                 self.expr(inner)?;
@@ -587,7 +591,7 @@ impl Compiler {
         fn arith(op: BinOp) -> bool {
             matches!(
                 op,
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::IntDiv | BinOp::Rem
             )
         }
         fn cmp(op: BinOp) -> bool {
@@ -698,7 +702,7 @@ fn int_fast(op: BinOp, a: i64, b: i64) -> Option<Value> {
         BinOp::Ne => Some(Value::Bool(a != b)),
         // `%` et `/` : les cas particuliers (zéro, signe) restent dans `binary`
         BinOp::Rem if b > 0 && a >= 0 => Some(Value::Int(a % b)),
-        BinOp::Div if b != 0 => a.checked_div(b).map(Value::Int),
+        BinOp::IntDiv if b > 0 && a >= 0 => Some(Value::Int(a / b)),
         _ => None,
     }
 }
@@ -712,7 +716,7 @@ fn int_op(op: BinOp, a: i64, b: i64) -> Option<i64> {
         BinOp::Sub => a.checked_sub(b),
         BinOp::Mul => a.checked_mul(b),
         BinOp::Rem if b > 0 && a >= 0 => Some(a % b),
-        BinOp::Div if b != 0 => a.checked_div(b),
+        BinOp::IntDiv if b > 0 && a >= 0 => Some(a / b),
         _ => None,
     }
 }

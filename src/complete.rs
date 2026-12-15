@@ -115,7 +115,7 @@ fn fields_of(
             &crate::platform::home_dir(),
         ))?
     } else {
-        command_fields(head.trim_start_matches('^'), &w[1..])?
+        command_fields(head.trim_start_matches(['^', '!']), &w[1..])?
     };
     for st in rest {
         let w = words(st);

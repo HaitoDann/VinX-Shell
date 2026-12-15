@@ -32,6 +32,46 @@ pub fn parse(src: &str) -> Result<Program> {
     p.program()
 }
 
+/// `"… $(expr) …"` : chaque morceau devient une expression ; le code entre
+/// parenthèses est analysé à sa place dans le source (positions exactes).
+fn concat_parts(parts: Vec<StrPart>) -> Result<Vec<Expr>> {
+    let mut out = Vec::new();
+    for p in parts {
+        match p {
+            StrPart::Lit(s) => out.push(Expr::new(
+                ExprKind::Literal(Literal::String(s)),
+                Span::new(0, 0),
+            )),
+            StrPart::Var { .. } => out.push(Expr::new(
+                ExprKind::Interp(vec![p.clone()]),
+                match &p {
+                    StrPart::Var { span, .. } => *span,
+                    _ => Span::new(0, 0),
+                },
+            )),
+            StrPart::Code { src, start } => {
+                let padded = format!("{}({src})", " ".repeat(start.saturating_sub(1)));
+                let prog = parse(&padded)?;
+                let expr = match prog.stmts.as_slice() {
+                    [Stmt::Pipeline(p)] if p.elements.len() == 1 => match &p.elements[0] {
+                        Element::Expr(e) => e.clone(),
+                        _ => Expr::new(ExprKind::Sub(Box::new(p.clone())), p.span),
+                    },
+                    _ => {
+                        return Err(VxsError::at(
+                            ErrorKind::Syntax,
+                            "`$( … )` dans un texte attend une seule expression",
+                            Span::new(start, start + src.len()),
+                        ))
+                    }
+                };
+                out.push(expr);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Interprète un mot nu comme littéral typé.
 pub fn classify_word(w: &str) -> Literal {
     match w {
@@ -126,6 +166,7 @@ fn binop(w: &str) -> Option<(BinOp, u8)> {
         "-" => (BinOp::Sub, 5),
         "*" => (BinOp::Mul, 6),
         "/" => (BinOp::Div, 6),
+        "//" => (BinOp::IntDiv, 6),
         "%" => (BinOp::Rem, 6),
         _ => return None,
     })
@@ -645,7 +686,11 @@ impl Parser {
                     code: Default::default(),
                 })
             }
-            TokenKind::Word(w) if w.starts_with('^') && w.len() > 1 => {
+            // `!nom` (ou `^nom`, ancienne forme) : programme externe
+            TokenKind::Word(w)
+                if (w.starts_with('^') || (w.starts_with('!') && !w.starts_with("!=")))
+                    && w.len() > 1 =>
+            {
                 self.next();
                 self.command(w[1..].to_string(), true, tok.span)
             }
@@ -843,6 +888,12 @@ impl Parser {
                         span,
                     ));
                 }
+                // `if … { a } else { b }` comme valeur
+                if w == "if" {
+                    let stmt = self.if_stmt()?;
+                    let span = span.to(Span::new(self.prev_end(), self.prev_end()));
+                    return Ok(Expr::new(ExprKind::If(Box::new(stmt)), span));
+                }
                 // `.champ` : champ de l'élément courant
                 if let Some(f) = w.strip_prefix('.') {
                     if !f.is_empty() && f.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -873,6 +924,9 @@ impl Parser {
                         ExprKind::Literal(Literal::String(s.clone())),
                         span,
                     )),
+                    _ if parts.iter().any(|p| matches!(p, StrPart::Code { .. })) => {
+                        Ok(Expr::new(ExprKind::Concat(concat_parts(parts)?), span))
+                    }
                     _ => Ok(Expr::new(ExprKind::Interp(parts), span)),
                 }
             }

@@ -805,7 +805,7 @@ impl Completer for VxsHelper {
                 .split_whitespace()
                 .next()
                 .unwrap_or("")
-                .trim_start_matches('^');
+                .trim_start_matches(['^', '!']);
             let c = option_candidates(cmd, word);
             if !c.is_empty() {
                 return Ok((start, pairs(c)));

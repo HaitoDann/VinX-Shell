@@ -169,6 +169,8 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    /// `//` : division entière (arrondie vers le bas).
+    IntDiv,
     Rem,
     Eq,
     Ne,
@@ -219,6 +221,10 @@ pub enum ExprKind {
     Sub(Box<Pipeline>),
     /// `expr ?` : `null` en cas d'erreur.
     Try(Box<Expr>),
+    /// Texte avec `$( … )` : morceaux mis bout à bout en une seule chaîne.
+    Concat(Vec<Expr>),
+    /// `if … { a } else { b }` utilisé comme valeur (un `Stmt::If`).
+    If(Box<Stmt>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

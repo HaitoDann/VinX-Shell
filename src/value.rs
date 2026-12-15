@@ -101,6 +101,21 @@ pub fn mask(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// Affichage d'un décimal : toujours avec un point (`1.0`), arrondi à 15
+/// chiffres significatifs (`0.1 + 0.2` → `0.3`).
+pub fn format_float(x: f64) -> String {
+    if !x.is_finite() {
+        return x.to_string();
+    }
+    let rounded: f64 = format!("{x:.14e}").parse().unwrap_or(x);
+    let s = rounded.to_string();
+    if s.contains(['.', 'e', 'E']) {
+        s
+    } else {
+        format!("{s}.0")
+    }
+}
+
 impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -136,6 +151,22 @@ impl Value {
                         ),
                     )
                 }),
+            // `$l.0`, `$l.-1` : élément par sa position
+            Value::List(items) if field.parse::<i64>().is_ok() => {
+                let i: i64 = field.parse().unwrap_or(0);
+                let n = items.len() as i64;
+                let at = if i < 0 { n + i } else { i };
+                if (0..n).contains(&at) {
+                    Ok(items[at as usize].clone())
+                } else {
+                    Err(VxsError::new(
+                        ErrorKind::Name,
+                        format!(
+                            "position {i} hors de la liste ({n} éléments) ; `?` pour obtenir null"
+                        ),
+                    ))
+                }
+            }
             Value::List(items) => Ok(Value::List(
                 items.iter().map(|v| v.get(field)).collect::<Result<_>>()?,
             )),
@@ -155,7 +186,7 @@ impl Value {
             Value::String(s) => Ok(s.clone()),
             Value::Path(p) => Ok(p.to_string_lossy().into_owned()),
             Value::Int(i) => Ok(i.to_string()),
-            Value::Float(f) => Ok(f.to_string()),
+            Value::Float(f) => Ok(format_float(*f)),
             Value::Size(b) => Ok(b.to_string()),
             Value::Bool(b) => Ok(b.to_string()),
             // programmes externes : secondes (`sleep 1.5`), date ISO 8601
@@ -433,7 +464,7 @@ impl fmt::Display for Value {
             Value::Nothing => write!(f, ""),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Int(i) => write!(f, "{i}"),
-            Value::Float(x) => write!(f, "{x}"),
+            Value::Float(x) => f.write_str(&format_float(*x)),
             Value::Size(b) => write!(f, "{}", human_size(*b)),
             Value::String(s) => write!(f, "{s}"),
             Value::Path(p) => write!(f, "{}", p.display()),

@@ -38,7 +38,7 @@ pub enum Style {
     Function,
     /// `secret` et `reveal` : donnée sensible.
     Secret,
-    /// Le `^` devant un programme externe.
+    /// Le `!` (ou `^`) devant un programme externe.
     Caret,
     /// Accolade, parenthèse ou crochet, selon la profondeur (0, 1, 2).
     Bracket(u8),
@@ -257,17 +257,19 @@ fn classify_raw(
                 } else if was_command_pos
                     && w.chars()
                         .next()
-                        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^')
+                        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '^' || c == '!')
+                    && !w.starts_with("!=")
                     && !w.ends_with(':')
                     && matches!(classify_word(w), Literal::String(_))
                 {
-                    let name = w.trim_start_matches('^');
+                    let prefixed = w.starts_with(['^', '!']);
+                    let name = w.trim_start_matches(['^', '!']);
                     let st = match resolve(name) {
-                        CommandKind::Builtin if !w.starts_with('^') => Style::Builtin,
+                        CommandKind::Builtin if !prefixed => Style::Builtin,
                         CommandKind::Unknown => Style::UnknownCommand,
                         _ => Style::Command,
                     };
-                    if w.starts_with('^') {
+                    if prefixed {
                         let cut = tok.span.start + 1;
                         out.push((Span::new(tok.span.start, cut), Style::Caret));
                         out.push((Span::new(cut, tok.span.end), st));
