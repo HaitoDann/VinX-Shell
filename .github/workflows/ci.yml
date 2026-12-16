@@ -55,6 +55,37 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/${{ matrix.target }}/release/${{ matrix.file }}
+      # Windows : installateur double-clic (éditeur VXS + démo), testé
+      - if: runner.os == 'Windows'
+        name: Installateur Windows
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$v" "/DExe=..\target\${{ matrix.target }}\release\vxs.exe" installer\vxs.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item "target\installer\VXS-Setup-$v.exe" target\installer\VXS-Setup.exe
+          # installation silencieuse, démo exécutée, désinstallation propre
+          Start-Process target\installer\VXS-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/TASKS=addpath' -Wait
+          $app = "$env:LOCALAPPDATA\Programs\VXS"
+          $docs = [Environment]::GetFolderPath('MyDocuments') + "\VXS"
+          if (-not (Test-Path "$app\vxs.exe")) { throw "vxs.exe absent" }
+          if (-not (Test-Path "$docs\demo.vxs")) { throw "demo.vxs absent" }
+          & "$app\vxs.exe" "$docs\demo.vxs"
+          if ($LASTEXITCODE -ne 0) { throw "la démo a échoué" }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (-not $path.Contains($app)) { throw "PATH non modifié" }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep -Seconds 2
+          if (Test-Path "$app\vxs.exe") { throw "désinstallation incomplète" }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($path -and $path.Contains($app)) { throw "PATH non nettoyé" }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vxs-windows-setup
+          path: target/installer/VXS-Setup.exe
 
   vscode:
     name: Extension VS Code (.vsix)
@@ -117,6 +148,7 @@ jobs:
           cp dl/vxs-linux-x86_64/vxs out/vxs-linux-x86_64
           cp dl/vxs-windows-x86_64/vxs.exe out/vxs-windows-x86_64.exe
           cp dl/vxs-deb/vxs_amd64.deb out/vxs_amd64.deb
+          cp dl/vxs-windows-setup/VXS-Setup.exe out/VXS-Setup.exe
           cp dl/vxs-vscode/vxs-vscode.vsix out/vxs-vscode.vsix
           chmod +x out/vxs-linux-x86_64
           cd out && sha256sum * > SHA256SUMS

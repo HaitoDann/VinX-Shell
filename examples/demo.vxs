@@ -1,0 +1,55 @@
+# Bienvenue dans VXS !            Appuyez sur F5 pour exécuter ce script.
+#                                 F6 le simule, F1 affiche l'aide, Ctrl-Q quitte.
+#
+# VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
+# tableaux…) au lieu de texte à découper. Lisez, lancez, modifiez !
+
+# 1. Les droits du script : il peut LIRE votre dossier personnel, rien d'autre.
+#    Ni écrire, ni lancer de programme, ni aller sur Internet.
+needs {
+    read  ~
+}
+
+# 2. ls renvoie un vrai tableau : on filtre, trie et choisit les colonnes.
+print "Les 5 plus gros fichiers de votre dossier personnel :"
+ls ~
+    -> where .type == "file"
+    -> sort .size --desc
+    -> first 5
+    -> select .name .size .modified
+    -> print
+
+# 3. Les tailles et les dates se calculent directement.
+let fichiers = (ls ~ -> where .type == "file")
+let total = ($fichiers -> sum .size)
+let recents = ($fichiers -> where .modified > now - 7d -> length)
+print ""
+print "Taille totale : $total, dont $recents fichier(s) modifié(s) cette semaine"
+
+# 4. Des données structurées, converties en JSON en une ligne.
+let moi = {
+    nom: "Ana",
+    langages: ["VXS", "Rust"],
+    depuis: (date 2026-12-01)
+}
+print ""
+print "Un record converti en JSON :"
+$moi -> to json -> print
+
+# 5. La sécurité : ce script n'a pas déclaré `write`, donc écrire est REFUSÉ,
+#    par VXS et par le système. L'éditeur l'a signalé AVANT l'exécution
+#    (marque rouge dans la marge, F2 pour voir les problèmes).
+#    À l'exécution, l'erreur est attrapée et affichée.
+print ""
+try {
+    "piratage" -> save ~/vxs-test.txt
+} catch err {
+    print "Bloqué comme prévu → $err.message"
+}
+
+# 6. À vous ! Essayez par exemple :
+#    - remplacer `first 5` par `first 10` puis F5 ;
+#    - écrire `ls ~ -> where .size > 10mb` ;
+#    - supprimer le bloc needs, puis F7 (vérifier) et F8 (needs proposé).
+print ""
+print "Fin de la démo. Modifiez le script et relancez avec F5 !"

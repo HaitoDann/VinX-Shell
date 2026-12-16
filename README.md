@@ -508,6 +508,15 @@ L'invite VinX affiche `utilisateur@machine dossier (branche) ✗code durée ❯`
 
 ## Windows
 
+**Pour essayer en deux clics** : téléchargez `VXS-Setup.exe` depuis la page
+Releases, double-cliquez (aucun droit administrateur demandé), puis ouvrez
+l'icône **VXS — éditeur**. L'éditeur s'ouvre sur un script de démonstration
+(`Documents\VXS\demo.vxs`) : F5 l'exécute, F6 le simule, F1 affiche l'aide.
+Les exemples sont copiés dans `Documents\VXS\exemples`. Le programme n'étant
+pas encore signé, Windows peut afficher « Windows a protégé votre ordinateur » :
+cliquez sur *Informations complémentaires*, puis *Exécuter quand même*.
+La désinstallation se fait depuis *Paramètres → Applications*.
+
 VXS fonctionne sous Windows 10 et 11, avec les différences suivantes :
 - **Confinement partiel.** Landlock et seccomp n'existent que sous Linux. Les vérifications de `needs` faites par VXS s'appliquent toujours, et un programme externe est placé dans un Job Object (mémoire, interface), mais ses fichiers et son réseau ne sont pas confinés par le noyau. VXS l'indique par un avertissement.
 - **Les chemins** peuvent s'écrire `C:\Users\ana`, `C:/Users/ana`, `.\script.vxs` ou `~\docs`.

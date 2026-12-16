@@ -35,3 +35,27 @@ fn exemples_de_la_documentation() {
     }
     assert!(n >= 20, "{n} exemples seulement");
 }
+
+#[test]
+fn script_de_demonstration() {
+    // la démo ouverte par l'installateur Windows : elle tourne, et le refus
+    // d'écriture est bien montré
+    let root = env!("CARGO_MANIFEST_DIR");
+    let home = std::env::temp_dir().join(format!("vxs-demo-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("photo.jpg"), vec![0u8; 50_000]).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
+        .arg(format!("{root}/examples/demo.vxs"))
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("VXS_UNDO", "0")
+        .stdin(Stdio::null())
+        .output()
+        .expect("vxs");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(out.contains("photo.jpg"), "{out}");
+    assert!(out.contains("Bloqué comme prévu"), "{out}");
+    assert!(!home.join("vxs-test.txt").exists());
+    let _ = std::fs::remove_dir_all(&home);
+}
