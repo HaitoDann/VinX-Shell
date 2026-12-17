@@ -1,0 +1,1 @@
+range 1 3000000 -> each { ($it * $it) % 7 } -> sum -> print

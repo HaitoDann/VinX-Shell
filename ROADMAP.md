@@ -19,6 +19,11 @@ Idées pour la suite, classées par priorité (après les chantiers 1 à 5).
 10. **Machine virtuelle pour les fonctions `def`** (aujourd'hui : boucles `each` / `where` / `for`).
 11. **`vxs build` multiplateforme** : exécutable Windows depuis Linux, ARM (Raspberry Pi).
 
+## Après la 1.0 : performance et code rapide
+14. **Machine virtuelle pour `def`** et construction de textes plus rapide : ce sont les deux cas où VXS est en retard sur Python (voir `bench/comparaison`).
+15. **Modules WebAssembly** : la partie qui doit aller vite (calcul, jeu, traitement d'image) est écrite en Rust, C ou Zig, compilée en `.wasm` et appelée comme une commande VXS ; enfermée par construction, elle suit `needs`. Option de compilation, absente du VXS de base pour qu'il reste léger.
+16. **VXS langage de script d'un moteur** (comme Lua dans les jeux) : VXS est déjà une bibliothèque Rust, à exposer proprement.
+
 ## Priorité 4 : VinX OS
 12. **Intégration système** : scripts de démarrage, tâches planifiées et outils d'administration en VXS ; journal d'audit et `vxs undo` comme « boîte noire ».
 13. **Politique globale** : mode strict (`needs` obligatoire) et `vxs trust` pour les scripts système.

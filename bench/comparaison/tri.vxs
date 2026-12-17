@@ -1,0 +1,1 @@
+range 1 300000 -> each { {n: $it, v: ($it * 7919) % 10007} } -> where .v > 5000 -> sort .v -> first 1 -> print
