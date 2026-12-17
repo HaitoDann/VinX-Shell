@@ -1,0 +1,3 @@
+# Les flux s'arrêtent dès que possible
+print (range 1 10000000000 -> where $it % 7 == 0 -> first 3 -> to json)
+print (range 1 1000000 -> each { $it * 2 } -> first 2 -> to json)

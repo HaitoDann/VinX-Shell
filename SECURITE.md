@@ -67,3 +67,13 @@
 - `vxs add` fait confiance au serveur git pour le premier téléchargement : vérifiez la source (le commit et l'empreinte protègent ensuite contre les changements).
 - Les droits affichés par `vxs add` sont déduits du code (chemins et adresses écrits en clair) : un chemin calculé n'apparaît pas. Ce sont de toute façon les `needs` du script principal qui s'appliquent.
 - Cette relecture a été faite par l'auteur du code. Un audit par une personne extérieure reste nécessaire avant une diffusion large.
+
+## Signaler une faille
+
+**Ne l'ouvrez pas dans une issue publique.** Utilisez le signalement privé de
+GitHub : onglet **Security** du dépôt, puis **Report a vulnerability**. Seuls
+les mainteneurs voient le message.
+
+Indiquez la version (`vxs -V`), le système, et si possible un script court qui
+montre le problème. Une faille confirmée est corrigée dans une version
+corrective, documentée dans ce fichier et signalée en tête du CHANGELOG.

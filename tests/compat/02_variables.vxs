@@ -1,0 +1,8 @@
+# let, let mut, interpolation
+let nom = "Ana"
+let mut n = 1
+n = $n + 1
+print "Bonjour $nom, n = $n"
+print "${nom}.txt" "$($n * 10)" "a\tb" "\$nom"
+let f = "un fichier avec espaces.txt"
+print ([$f] -> length)

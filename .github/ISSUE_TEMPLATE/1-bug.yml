@@ -1,0 +1,69 @@
+name: "Bug / Problème"
+description: "VXS fait quelque chose d'inattendu (Something does not work as expected)"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci d'essayer VXS ! Plus le script est court, plus la correction est rapide.
+        **Ne collez jamais de mot de passe, de jeton ou de donnée personnelle.**
+        *English is welcome too.*
+        **Faille de sécurité ?** Ne l'ouvrez pas ici : voir SECURITE.md.
+  - type: textarea
+    id: script
+    attributes:
+      label: "Ce que j'ai tapé (script ou commande)"
+      description: "Le plus petit script qui montre le problème."
+      render: text
+      placeholder: |
+        ls . -> where .size > 1mb
+    validations:
+      required: true
+  - type: textarea
+    id: attendu
+    attributes:
+      label: "Ce que j'attendais"
+    validations:
+      required: true
+  - type: textarea
+    id: obtenu
+    attributes:
+      label: "Ce que j'ai obtenu"
+      description: "Collez la sortie ou le message d'erreur en entier."
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Version de VXS"
+      description: "La sortie de `vxs -V`."
+      placeholder: "vxs 1.0.0-beta.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: systeme
+    attributes:
+      label: "Système"
+      options:
+        - VinX OS
+        - Debian / Ubuntu
+        - Autre Linux
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Autre
+    validations:
+      required: true
+  - type: dropdown
+    id: ou
+    attributes:
+      label: "Où ?"
+      options:
+        - Un script (vxs script.vxs)
+        - Le REPL (vxs)
+        - L'IDE (vxs ide)
+        - L'installateur Windows
+        - Le paquet .deb
+        - L'extension VS Code
+        - Autre

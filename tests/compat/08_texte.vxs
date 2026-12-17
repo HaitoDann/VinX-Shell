@@ -1,0 +1,7 @@
+# Commandes de texte
+print ("a,b,c" -> split ",") ("  x  " -> trim) ("abc" -> upper) ("ABC" -> lower)
+print ("bonjour" -> contains "jour") ("bonjour" -> starts-with "bon") ("bonjour" -> ends-with "x")
+print ("a-b-c" -> replace "-" "+") ("v1.2.3" -> replace --regex "(\\d)" "[$1]")
+print ("x1 y22 z333" -> find "\\d+" -> to json)
+print ("une\ndeux\ntrois" -> lines -> length)
+print (["a", "b"] -> join "/") ("abc" -> reverse) ("abc" -> length)

@@ -1,0 +1,11 @@
+# Pipelines -> et | (règle 1)
+let gens = [{nom: "Ana", age: 31}, {nom: "Bob", age: 25}, {nom: "Cy", age: 40}]
+$gens -> where .age > 26 -> sort .age --desc -> select .nom -> to json -> print
+$gens | where .age < 30 | each { .nom } | to json | print
+$gens
+    -> sort .nom
+    -> first 2
+    -> each { "$(.nom):$(.age)" }
+    -> join ","
+    -> print
+print ($gens -> sum .age) ($gens -> avg .age) ($gens -> max .age) ($gens -> min .age)

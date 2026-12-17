@@ -1,0 +1,8 @@
+# needs : ce qui n'est pas déclaré est refusé
+needs {
+    read ./lecture-seulement
+}
+try { mkdir ./interdit } catch e { print $e.kind }
+try { "x" -> save ./interdit.txt } catch e { print $e.kind }
+try { !true } catch e { print $e.kind }
+print "fin"

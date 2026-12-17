@@ -1,0 +1,6 @@
+# Arithmétique (règle 5) et unités (règle 3)
+print (7 / 2) (7 // 2) (-7 // 2) (7 % 3) (2 * 3 + 4)
+print (1kb + 24b) (1kib) (2mb / 1kb) (10s + 500ms) (1h - 30min)
+print (1.5mb + 512kb) (2h + 30min)
+print (10 > 3) (3 == 3) (3 != 4) ("a" < "b") (null == null)
+print (true and false) (true or false) (not true)

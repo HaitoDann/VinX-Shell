@@ -1,0 +1,104 @@
+# Journal des versions
+
+Toutes les versions de VXS, la plus récente en haut.
+*English summary at the end of each version.*
+
+## Numéros de version
+
+VXS suit le [versionnage sémantique](https://semver.org/lang/fr/) :
+**MAJEUR.MINEUR.CORRECTIF** (par exemple `1.4.2`).
+
+À partir de la **1.0**, VXS promet la **compatibilité stricte** :
+
+| Version | Ce qui peut changer | Exemple |
+|---|---|---|
+| **1.x.Y** (correctif) | corrections de bugs, messages plus clairs, performance | `1.0.0` → `1.0.1` |
+| **1.X.0** (mineure) | **ajouts** seulement : nouvelles commandes, options, fonctions, formats | `1.0.1` → `1.1.0` |
+| **2.0.0** (majeure) | tout ce qui casserait un script qui marche | rare, annoncée longtemps à l'avance |
+
+**Ce qui est garanti dans toute la 1.x** : un script qui fonctionne avec la
+1.0 donne le même résultat (même sortie, même code de retour) avec
+n'importe quelle 1.x. Les scripts de `tests/compat/` le vérifient à chaque
+changement (voir son README).
+
+Ce qui n'est **pas** figé :
+- la formulation des messages d'erreur et de l'aide (leur genre, `$e.kind`, l'est) ;
+- l'apparence du REPL, de l'IDE et des tableaux affichés à l'écran ;
+- les performances (elles ne peuvent que s'améliorer) ;
+- ce qui est marqué **expérimental** : la version Windows, le confinement
+  partiel sous Windows.
+
+**Une seule exception** : la correction d'une faille de sécurité peut
+refuser ce qui était permis à tort. Elle est alors documentée dans
+SECURITE.md et signalée en tête de la version.
+
+Une 1.x n'ajoute pas de commande intégrée qui porte le nom d'un programme
+courant (`git`, `ls`…) : un programme appelé sans `!` reste ce programme.
+
+Les pré-versions (`1.0.0-beta.1`, `1.0.0-rc.1`) servent aux essais : elles
+peuvent encore changer avant la version finale.
+
+---
+
+## [Non publié]
+
+- Test de compatibilité 1.x (`tests/compat/`) : 19 scripts dont la sortie est figée.
+- Comparatif de performance VXS / Python / Lua (`bench/comparaison/`).
+- Modèles pour signaler un bug ou une commande bash qui manque (GitHub).
+- Ce journal et la règle des numéros de version.
+
+## 1.0.0-beta.2 — 2026-12-17
+
+**Pour essayer sous Windows en deux clics.**
+
+- Installateur Windows `VXS-Setup.exe`, sans droits administrateur : icône
+  « VXS — éditeur » qui s'ouvre sur un script de démonstration ; exemples
+  dans `Documents\VXS` ; ajout au PATH en option ; désinstallation propre.
+- `vxs ide` à la manière de PowerShell ISE : le script en haut, une console
+  en bas. F5 y affiche la sortie à partir de son début ; on y tape des
+  commandes VXS (historique ↑ ↓, `clear`) ; F7 y liste les problèmes ; clic
+  ou F2 pour changer de zone, molette pour défiler.
+
+*English: double-click Windows installer (`VXS-Setup.exe`); `vxs ide` now
+works like PowerShell ISE, with the script on top and a console below.*
+
+## 1.0.0-beta.1 — 2026-12-15
+
+**Première bêta, pour les utilisateurs de VinX OS.**
+
+Syntaxe 1.0, figée :
+- `->` et `|` pour les pipelines ; `!programme` (ou `^programme`) pour forcer un programme externe ;
+- `kb` = 1000 octets, `kib` = 1024 ;
+- `$( … )` dans les textes ; `if` donne une valeur ;
+- `7 / 2` = 3.5, `7 // 2` = 3 ;
+- `$l.0`, `$l.-1` ; `$c.port?` vaut `null` s'il manque ;
+- virgules obligatoires dans les listes ; décimaux affichés `1.0` ;
+- comparer deux types différents est une erreur (sauf avec `null`).
+
+Nouveautés :
+- contrôle des tâches : Ctrl-Z, `jobs`, `fg`, `bg` (Linux) ;
+- shell de connexion : `-l`, import de `/etc/profile` et `~/.profile`,
+  relais vers `sh` pour scp, rsync et git par ssh ; `vxs chsh` ; `--no-config` ;
+- messages et aide en français ou en anglais selon le système (`VXS_LANG`) ;
+- coloration enrichie (unités, champs, pipeline, `needs`, fonctions, secrets) ;
+- échec d'un programme signalé par une ligne discrète dans le REPL ;
+- tutoriel et guide « je viens de bash », en français et en anglais ;
+- binaires Linux et Windows, paquet `.deb`, extension VS Code et empreintes
+  SHA-256 publiés automatiquement.
+
+*English: first beta. Syntax frozen for 1.0, job control, login shell,
+English messages, guides, automatic releases.*
+
+## 0.9.0 — 2026-12-14
+
+Version de développement, non publiée. Elle a posé les bases :
+- valeurs typées, pipelines structurés et en flux, erreurs qui arrêtent le script ;
+- permissions `needs`, appliquées aussi par le noyau (Landlock, seccomp ;
+  Job Object sous Windows) ; mode strict `VXS_STRICT=1` ;
+- `--dry-run`, journal d'audit, `vxs undo` (corbeille), type `secret`, `vxs trust`, `vxs check` ;
+- bibliothèque standard (texte, nombres, listes, dates, JSON, CSV, YAML, TOML),
+  `http`, `sqlite`, archives, `each --parallel` ;
+- machine virtuelle pour les boucles ; modules (`use`, `vxs add`, `vxs.lock`),
+  `vxs build`, `vxs convert` ;
+- REPL coloré avec complétion et historique structuré, `vxs ide`, extension VS Code ;
+- paquet Debian/Ubuntu pour VinX OS, portage Windows.

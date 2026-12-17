@@ -1,0 +1,28 @@
+name: "Je ne sais pas faire ça en VXS (bash → VXS)"
+description: "Une habitude bash sans équivalent clair, ou un manque de vxs convert (A bash habit with no clear VXS equivalent)"
+labels: ["bash-vers-vxs"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ces retours servent à compléter le guide « je viens de bash » et `vxs convert`.
+        *English is welcome too.*
+  - type: textarea
+    id: bash
+    attributes:
+      label: "En bash, j'écris"
+      render: bash
+      placeholder: |
+        find . -name "*.log" -mtime +7 -delete
+    validations:
+      required: true
+  - type: textarea
+    id: essai
+    attributes:
+      label: "Ce que j'ai essayé en VXS (facultatif)"
+      render: text
+  - type: textarea
+    id: convert
+    attributes:
+      label: "Ce que propose `vxs convert` (facultatif)"
+      render: text

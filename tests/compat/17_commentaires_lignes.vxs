@@ -1,0 +1,7 @@
+# Commentaires, points-virgules, continuation de pipeline
+print 1; print 2   # commentaire en fin de ligne
+[1, 2, 3]
+    -> each { $it + 1 }
+    # un commentaire au milieu
+    -> to json
+    -> print

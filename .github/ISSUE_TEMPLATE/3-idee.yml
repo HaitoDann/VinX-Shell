@@ -1,0 +1,21 @@
+name: "Idée / suggestion"
+description: "Une idée pour améliorer VXS (An idea to improve VXS)"
+labels: ["idée"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Avant la 1.0, la syntaxe est figée : une idée qui casserait des scripts
+        existants attend la 2.0 (voir CHANGELOG.md, « Numéros de version »).
+  - type: textarea
+    id: besoin
+    attributes:
+      label: "Ce que je voudrais faire"
+      description: "Le besoin d'abord, la solution ensuite."
+    validations:
+      required: true
+  - type: textarea
+    id: exemple
+    attributes:
+      label: "À quoi ça pourrait ressembler"
+      render: text

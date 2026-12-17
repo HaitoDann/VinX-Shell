@@ -93,6 +93,7 @@ anglais selon la langue du système : `LC_ALL`, `LC_MESSAGES` puis `LANG`
 les données (par exemple l'état `suspendu` dans `jobs`) ne changent pas :
 un script donne le même résultat dans les deux langues.
 
+Versions et compatibilité : [CHANGELOG](CHANGELOG.md).
 Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md)
 · English: [tutorial](docs/en/tutorial.md) · [coming from bash](docs/en/from-bash.md)
 

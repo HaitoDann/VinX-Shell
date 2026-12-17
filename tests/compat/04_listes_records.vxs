@@ -1,0 +1,8 @@
+# Listes, records, positions (règle 9), champ optionnel (règle 7)
+let l = [10, 20, 30]
+print $l.0 $l.-1 ($l -> length)
+let c = {host: "a.org", port: 80}
+print $c.host $c.port
+print ($c.absent? == null) ($c.absent? ?? "défaut")
+print ([1, [2, 3], {k: "v"}] -> to json)
+print ({b: 2, a: 1} -> to json)

@@ -1,0 +1,13 @@
+a
+b
+c x ABC abc
+true true false
+a+b+c v[1].[2].[3]
+[
+  "1",
+  "22",
+  "333"
+]
+3
+a/b cba 3
+[code 0]

@@ -1,0 +1,6 @@
+# Dates déterministes
+let d = date "2026-03-01 14:30"
+print ($d -> format-date "%d/%m/%Y %H:%M")
+print (($d + 1d) -> format-date "%Y-%m-%d") (($d - 2h) -> format-date "%H:%M")
+print ((date "2026-03-02") - (date "2026-03-01"))
+print ((date "2026-03-02") > (date "2026-03-01"))

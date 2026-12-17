@@ -1,0 +1,8 @@
+# for, each, range
+for i in [1, 2, 3] { print "tour $i" }
+print ([1, 2, 3] -> each { $it * 10 } -> to json)
+print ([1, 2, 3] -> each n { $n + 1 } -> to json)
+print (range 1 5 -> sum) (range 1 10 2 -> to json)
+let mut acc = 0
+for i in (range 1 100) { acc = $acc + $i }
+print $acc

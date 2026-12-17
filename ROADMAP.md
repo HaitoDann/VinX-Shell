@@ -48,6 +48,8 @@ diagnostics de `vxs check` directement dans le texte de l'IDE.
 
 ## Fait vers la 1.0
 
+- Préparation de la 1.0 : test de compatibilité figé (`tests/compat/`), CHANGELOG et règle des numéros de version, modèles d'issue, signalement privé des failles.
+
 - Installateur Windows double-clic (`VXS-Setup.exe`) et IDE à la PowerShell ISE : script en haut, console en bas (bêta 2).
 
 - Messages, aide et `vxs --help` en anglais selon la langue du système (VXS_LANG pour l'imposer).

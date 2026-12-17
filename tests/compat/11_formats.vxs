@@ -1,0 +1,8 @@
+# Conversions de formats et de types
+let d = "{\"a\": 1, \"b\": [true, null]}" -> from json
+print $d.a ($d.b -> to json)
+print ([{n: 1, t: "x"}, {n: 2, t: "y"}] -> to csv)
+print ("n,t\n1,x\n2,y" -> from csv -> to json)
+print ({a: 1, b: "deux"} -> to yaml)
+print ({a: 1} -> to toml)
+print ("42" -> into int) ("1.5" -> into float) (42 -> into string) ("2mb" -> into size) ("90s" -> into duration)

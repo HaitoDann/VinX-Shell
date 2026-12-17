@@ -1,0 +1,4 @@
+# exit choisit le code de retour
+print "sortie"
+exit 3
+print "jamais"

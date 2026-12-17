@@ -1,0 +1,4 @@
+# Une erreur non gérée arrête le script (code 1) : « après » ne s'affiche pas
+print "avant"
+let x = 1 / 0
+print "après"

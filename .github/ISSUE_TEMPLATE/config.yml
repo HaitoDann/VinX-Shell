@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Faille de sécurité (à ne pas publier ici)"
+    url: https://github.com/HaitoDann/VinX-Shell/security/advisories/new
+    about: "Signalement privé : seuls les mainteneurs le voient (voir SECURITE.md)."
+  - name: "Tutoriel et guide « je viens de bash »"
+    url: https://github.com/HaitoDann/VinX-Shell/blob/main/docs/tutoriel.md
+    about: "Les réponses aux premières questions."

@@ -1,0 +1,8 @@
+# try/catch, ?, ??
+let v = (open ./absent-introuvable.json ?)
+print ($v == null) ($v ?? "secours")
+try { error "boum" } catch e { print "attrapé :" $e.message }
+try { 1 / 0 } catch e { print $e.kind }
+try { "5" == 5 } catch e { print $e.kind }
+try { [1].5 } catch e { print $e.kind }
+print "suite"

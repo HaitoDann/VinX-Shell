@@ -1,0 +1,6 @@
+# if, if comme valeur (règle 8), comparaisons
+let x = 7
+if $x > 5 { print "grand" } else { print "petit" }
+let t = if $x % 2 == 0 { "pair" } else { "impair" }
+print $t
+if $x < 0 { print "négatif" } else if $x == 0 { print "zéro" } else { print "positif" }

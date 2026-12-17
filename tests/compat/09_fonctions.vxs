@@ -1,0 +1,11 @@
+# def : paramètres, valeurs par défaut, interrupteurs, $in
+def double(n: int) { $n * 2 }
+def salut(nom: string = "monde", --fort) {
+    let s = "bonjour $nom"
+    if $fort { $s -> upper } else { $s }
+}
+def gros(limite: int = 10) { $in -> where $it > $limite }
+print (double 21) (salut) (salut Ana) (salut Ana --fort)
+print ([5, 15, 25] -> gros -> to json) ([5, 15, 25] -> gros 20 -> to json)
+def fact(n: int) { if $n <= 1 { 1 } else { $n * (fact ($n - 1)) } }
+print (fact 10)

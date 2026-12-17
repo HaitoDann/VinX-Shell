@@ -1,0 +1,7 @@
+42 -7 3.5 1.0 true false null
+int float string bool string
+10.0 kB 2.0 MB 1.0 kB 1.1 GB 500 B
+500ms 30s 5min 2h 7d
+size duration path list record
+0.3 0.333333333333333 6.0
+[code 0]
