@@ -68,6 +68,10 @@
 - Les droits affichés par `vxs add` sont déduits du code (chemins et adresses écrits en clair) : un chemin calculé n'apparaît pas. Ce sont de toute façon les `needs` du script principal qui s'appliquent.
 - Cette relecture a été faite par l'auteur du code. Un audit par une personne extérieure reste nécessaire avant une diffusion large.
 
+## Audit externe
+
+Le cahier des charges d'un audit par un comité de trois IA (périmètre, promesses à casser, règle « une faille = un test qui la prouve », format du rapport) est dans [docs/audit/cahier-des-charges.md](docs/audit/cahier-des-charges.md).
+
 ## Signaler une faille
 
 **Ne l'ouvrez pas dans une issue publique.** Utilisez le signalement privé de

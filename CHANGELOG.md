@@ -45,6 +45,7 @@ peuvent encore changer avant la version finale.
 - Test de compatibilité 1.x (`tests/compat/`) : 19 scripts dont la sortie est figée.
 - Comparatif de performance VXS / Python / Lua (`bench/comparaison/`).
 - Modèles pour signaler un bug ou une commande bash qui manque (GitHub).
+- Cahier des charges de l'audit de sécurité par un comité de trois IA (`docs/audit/cahier-des-charges.md`).
 - Ce journal et la règle des numéros de version.
 
 ## 1.0.0-beta.2 — 2026-12-17
