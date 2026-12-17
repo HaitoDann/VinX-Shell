@@ -41,7 +41,7 @@ rm ./out/cible.txt\n";
         entries.iter().any(|e| e["action"] == "rm"
             && e["args"][0]
                 .as_str()
-                .is_some_and(|a| a.ends_with("out/cible.txt"))),
+                .is_some_and(|a| a.replace('\\', "/").ends_with("out/cible.txt"))),
         "rm ./out/cible.txt absent du journal : {journal}"
     );
 }
