@@ -21,7 +21,45 @@ const KEYWORDS: &[&str] = &[
 ];
 
 pub fn parse(src: &str) -> Result<Program> {
-    let tokens = lex(src)?;
+    parse_tokens(src, lex(src)?)
+}
+
+/// Analyse du code d'un `$( … )` placé à la position `off` du source :
+/// les positions sont décalées au lieu de recopier `off` espaces devant
+/// (analyse linéaire, audit entrees-02).
+fn parse_at(src: &str, off: usize) -> Result<Program> {
+    let shift = |sp: &mut Span| {
+        sp.start += off;
+        sp.end += off;
+    };
+    let mut tokens = lex(src).map_err(|mut e| {
+        if let Some(sp) = e.span.as_mut() {
+            shift(sp);
+        }
+        e
+    })?;
+    for t in &mut tokens {
+        shift(&mut t.span);
+        if let TokenKind::Str(parts) = &mut t.kind {
+            for part in parts {
+                match part {
+                    StrPart::Var { span, .. } => shift(span),
+                    StrPart::Code { start, .. } => *start += off,
+                    StrPart::Lit(_) => {}
+                }
+            }
+        }
+    }
+    parse_tokens("", tokens)
+}
+
+thread_local! {
+    /// Profondeur des `$( … )` imbriqués : comptée avec les autres niveaux
+    /// d'imbrication (audit, entrees-01).
+    static INTERP_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parse_tokens(src: &str, tokens: Vec<Token>) -> Result<Program> {
     let mut p = Parser {
         tokens,
         pos: 0,
@@ -50,8 +88,18 @@ fn concat_parts(parts: Vec<StrPart>) -> Result<Vec<Expr>> {
                 },
             )),
             StrPart::Code { src, start } => {
-                let padded = format!("{}({src})", " ".repeat(start.saturating_sub(1)));
-                let prog = parse(&padded)?;
+                let depth = INTERP_DEPTH.with(|d| d.get());
+                if depth >= MAX_NESTING {
+                    return Err(VxsError::at(
+                        ErrorKind::Syntax,
+                        format!("imbrication trop profonde (plus de {MAX_NESTING} niveaux)"),
+                        Span::new(start, start + src.len()),
+                    ));
+                }
+                INTERP_DEPTH.with(|d| d.set(depth + 1));
+                let prog = parse_at(&format!("({src})"), start.saturating_sub(1));
+                INTERP_DEPTH.with(|d| d.set(depth));
+                let prog = prog?;
                 let expr = match prog.stmts.as_slice() {
                     [Stmt::Pipeline(p)] if p.elements.len() == 1 => match &p.elements[0] {
                         Element::Expr(e) => e.clone(),
@@ -187,7 +235,8 @@ struct Parser {
 
 /// Lignes `#` placées juste au-dessus de la position `at`.
 fn doc_above(src: &str, at: usize) -> Option<String> {
-    let before = &src[..src[..at].rfind('\n').map_or(0, |i| i + 1)];
+    let head = src.get(..at)?;
+    let before = &src[..head.rfind('\n').map_or(0, |i| i + 1)];
     let mut lines: Vec<&str> = Vec::new();
     for l in before.lines().rev() {
         match l.trim().strip_prefix('#') {

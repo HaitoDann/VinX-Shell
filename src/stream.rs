@@ -601,11 +601,22 @@ pub(crate) struct FileLines {
     pub buf: Vec<u8>,
 }
 
+/// Longueur maximale d'une ligne lue par `lines`.
+const MAX_LINE: usize = 64 << 20;
+
 /// Lit une ligne (sans `\n` ni `\r\n`) ; le texte invalide est remplacé.
 fn read_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<Option<String>> {
     buf.clear();
-    if r.read_until(b'\n', buf)? == 0 {
+    // une ligne géante est refusée au lieu d'épuiser la mémoire
+    // (audit, entrees-10)
+    if std::io::Read::take(&mut *r, MAX_LINE as u64 + 1).read_until(b'\n', buf)? == 0 {
         return Ok(None);
+    }
+    if buf.len() > MAX_LINE && buf.last() != Some(&b'\n') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "ligne de plus de 64 Mo",
+        ));
     }
     if buf.last() == Some(&b'\n') {
         buf.pop();
@@ -805,8 +816,12 @@ impl Source for ChildLines {
         }
         loop {
             match self.rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(l) => return Some(Ok(Value::String(l))),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // la limite de temps est vérifiée aussi quand le programme
+                // écrit sans arrêt (audit, entrees-05)
+                Ok(l) if !self.deadline.is_some_and(|d| Instant::now() >= d) => {
+                    return Some(Ok(Value::String(l)))
+                }
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let r = if self.deadline.is_some_and(|d| Instant::now() >= d) {
                         Err(VxsError::new(
                             ErrorKind::Timeout,

@@ -3,6 +3,8 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("réponse JSON trop grosse pour être décodée ({} Mo, limite 16 Mo)", "JSON response too large to decode ({} MB, limit 16 MB)"),
+    ("ligne de plus de 64 Mo", "line longer than 64 MB"),
     ("{} est un lien symbolique : refusé", "{} is a symbolic link: refused"),
     ("--require-trust : un script lu sur l'entrée standard n'est pas approuvé ; passez un fichier", "--require-trust: a script read from standard input is not approved; pass a file"),
     // erreurs générales

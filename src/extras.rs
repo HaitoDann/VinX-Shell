@@ -73,6 +73,9 @@ fn shown(p: &Path) -> String {
 // http
 // =====================================================================
 
+/// Taille maximale d'une réponse JSON décodée par `http`.
+const MAX_JSON: usize = 16 << 20;
+
 const HTTP_USAGE: &str =
     "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]";
 
@@ -168,6 +171,11 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
                 host_now.as_str(),
                 "localhost" | "127.0.0.1" | "::1" | "[::1]"
             );
+            // jamais au-delà de la limite `time` de needs (audit, entrees-04)
+            let timeout = match it.deadline() {
+                Some(d) => timeout.min(d.saturating_duration_since(std::time::Instant::now())),
+                None => timeout,
+            };
             let agent = ureq::AgentBuilder::new()
                 .timeout(timeout)
                 .redirects(0)
@@ -237,6 +245,18 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             .take(50 * 1024 * 1024)
             .read_to_string(&mut raw)
             .map_err(|e| VxsError::new(ErrorKind::Io, format!("lecture de la réponse : {e}")))?;
+        // décoder du JSON prend bien plus de mémoire que le texte : au-delà
+        // de 16 Mo, erreur claire plutôt qu'un VXS à court de mémoire
+        // (audit, entrees-09)
+        if is_json && raw.len() > MAX_JSON {
+            return Err(VxsError::new(
+                ErrorKind::Io,
+                format!(
+                    "réponse JSON trop grosse pour être décodée ({} Mo, limite 16 Mo)",
+                    raw.len() >> 20
+                ),
+            ));
+        }
         let body = if is_json {
             Value::from_json_str(&raw).unwrap_or(Value::String(raw))
         } else {
@@ -338,7 +358,37 @@ fn secure(conn: &mut rusqlite::Connection) -> Result<()> {
     .map_err(sql_err)
 }
 
+/// Interrompt une requête qui dépasse `time` ou reçoit Ctrl-C
+/// (audit, entrees-03).
+fn limit_time(conn: &mut rusqlite::Connection, deadline: Option<std::time::Instant>) -> Result<()> {
+    conn.progress_handler(
+        1000,
+        Some(move || {
+            deadline.is_some_and(|d| std::time::Instant::now() >= d)
+                || crate::interpreter::INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed)
+        }),
+    )
+    .map_err(sql_err)
+}
+
 fn run_query(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: &[rusqlite::types::Value],
+) -> Result<Value> {
+    run_query_inner(conn, sql, params).map_err(|e| {
+        if e.message.contains("interrupt") {
+            VxsError::new(
+                ErrorKind::Timeout,
+                "limite de temps de `time` (needs) dépassée",
+            )
+        } else {
+            e
+        }
+    })
+}
+
+fn run_query_inner(
     conn: &rusqlite::Connection,
     sql: &str,
     params: &[rusqlite::types::Value],
@@ -386,13 +436,30 @@ fn sqlite(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     it.check_read(&path)?;
 
     // une requête qui ne fait que lire s'exécute sur une connexion en lecture seule
+    let deadline = it.deadline();
     if path.exists() {
-        let mut conn = rusqlite::Connection::open_with_flags(
-            &path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
+        // sans droit d'écriture (ou en simulation), la base est ouverte
+        // « immuable » : SQLite ne crée alors ni -wal ni -shm à côté
+        // (audit, entrees-06)
+        let immutable = it.dry_run || it.check_write(&path).is_err();
+        let mut conn = if immutable {
+            let uri = format!(
+                "file:{}?immutable=1",
+                path.to_string_lossy()
+                    .replace('%', "%25")
+                    .replace('?', "%3f")
+                    .replace('#', "%23")
+            );
+            rusqlite::Connection::open_with_flags(
+                uri,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            )
+        } else {
+            rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        }
         .map_err(sql_err)?;
         secure(&mut conn)?;
+        limit_time(&mut conn, deadline)?;
         let readonly = conn
             .prepare(&sql_text)
             .map_err(|e| sql_err(e).with_span(sql.1))?
@@ -412,6 +479,7 @@ fn sqlite(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     it.act("sqlite", &[shown(&path), first_line], move |_| {
         let mut conn = rusqlite::Connection::open(&path).map_err(sql_err)?;
         secure(&mut conn)?;
+        limit_time(&mut conn, deadline)?;
         run_query(&conn, &sql_text, &params)
     })
 }

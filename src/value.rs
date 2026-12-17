@@ -282,7 +282,7 @@ impl Value {
                     .unwrap_or(0);
                 fields
                     .iter()
-                    .map(|(k, v)| format!("{k:<w$} : {v}"))
+                    .map(|(k, v)| format!("{k:<w$} : {}", visible(&v.to_string())))
                     .collect::<Vec<_>>()
                     .join("\n")
             }
@@ -380,6 +380,27 @@ pub fn render_table_wide(rows: &[Value]) -> String {
     render_table_in(rows, usize::MAX)
 }
 
+/// Caractères de contrôle rendus visibles (`\e`, `\n`…) dans un tableau ou
+/// un record : un nom de fichier ne pilote pas le terminal (audit,
+/// entrees-07). Les valeurs elles-mêmes ne changent pas.
+fn visible(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\x1b' => out.push_str("\\e"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn render_table_in(rows: &[Value], max: usize) -> String {
     let mut cols: Vec<String> = Vec::new();
     for r in rows {
@@ -395,7 +416,11 @@ fn render_table_in(rows: &[Value], max: usize) -> String {
         .iter()
         .map(|r| {
             cols.iter()
-                .map(|c| r.get(c).map(|v| v.to_string()).unwrap_or_default())
+                .map(|c| {
+                    r.get(c)
+                        .map(|v| visible(&v.to_string()))
+                        .unwrap_or_default()
+                })
                 .collect()
         })
         .collect();

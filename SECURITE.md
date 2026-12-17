@@ -30,6 +30,12 @@
 | 16 | `vxs undo` écrasait un fichier modifié depuis `save --force`/`cp --force` ou `save --append`, et supprimait un dossier modifié à taille égale. Audit IA | Moyenne | Empreinte SHA-256 notée après chaque écriture et sur tout l'arbre d'un dossier ; rien n'est touché si elle a changé | `audit_secrets_06` à `08` |
 | 17 | `vxs install`, `add` et `remove` suivaient un lien `vxs_modules` hors du projet. Audit IA | Haute | Un dossier de modules qui est un lien est refusé | `audit_secrets_10` |
 | 18 | `--require-trust` ne s'appliquait pas à un script envoyé sur l'entrée standard. Audit IA | Haute | Refusé : il faut passer un fichier | `audit_secrets_11` |
+| 19 | Des `$( … )` imbriqués contournaient la limite de 128 niveaux (plusieurs Go de mémoire pour 150 Ko de code) et leur analyse était quadratique. Audit IA | Haute | Les `$( … )` comptent dans la limite ; analyse avec décalage des positions au lieu de recopier le texte | `audit_entrees_01`, `audit_entrees_02` |
+| 20 | `time` était ignoré par une requête SQLite sans fin, un serveur web lent et `!prog -> lines` quand le programme écrit sans arrêt. Audit IA | Moyenne | Interruption SQLite par la limite de temps, délai `http` borné par `time`, vérification à chaque ligne reçue | `audit_entrees_03` à `05` |
+| 21 | Lire une base SQLite en mode WAL créait `-wal` et `-shm` hors de `write`, même en `--dry-run`. Audit IA | Haute | Sans droit d'écriture ou en simulation, la base est ouverte « immuable » | `audit_entrees_06` |
+| 22 | Un nom de fichier contenant des séquences d'échappement pilotait le terminal dans les tableaux. Audit IA | Faible | Caractères de contrôle affichés sous forme visible (`\e`, `\n`) dans les tableaux et records | `audit_entrees_07` |
+| 23 | `vxs convert` traduisait en code actif (`rm` compris) les lignes d'un texte entre guillemets sur plusieurs lignes ou d'un document `<<FIN`. Audit IA | Moyenne | Ces lignes restent en commentaire `# À TRADUIRE` | `audit_entrees_08` |
+| 24 | Une réponse JSON de 40 Mo ou une ligne géante épuisaient la mémoire. Audit IA | Moyenne | JSON décodé jusqu'à 16 Mo, lignes jusqu'à 64 Mo : au-delà, erreur claire | `audit_entrees_09`, `audit_entrees_10` |
 
 ## Protections ajoutées (chantier 2)
 
@@ -75,7 +81,8 @@
 - Une boucle qui fait grossir une donnée en la recopiant à chaque tour peut être très lente. `time` dans `needs` borne la durée.
 - `vxs add` fait confiance au serveur git pour le premier téléchargement : vérifiez la source (le commit et l'empreinte protègent ensuite contre les changements).
 - Les droits affichés par `vxs add` sont déduits du code (chemins et adresses écrits en clair) : un chemin calculé n'apparaît pas. Ce sont de toute façon les `needs` du script principal qui s'appliquent.
-- Cette relecture a été faite par l'auteur du code. Un audit par une personne extérieure reste nécessaire avant une diffusion large.
+- Un premier audit par trois sessions IA (même modèle) a trouvé 23 failles, toutes corrigées (n° 10 à 24). Un audit par d'autres IA ou par une personne extérieure reste utile avant une diffusion large.
+- Une base SQLite ouverte sans droit d'écriture est lue « immuable » : les données encore dans son fichier `-wal` n'apparaissent pas.
 
 ## Audit externe
 

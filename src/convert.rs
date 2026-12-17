@@ -357,12 +357,72 @@ enum Item {
     Skip(&'static str),
 }
 
+/// Marque une ligne qui fait partie d'un texte sur plusieurs lignes.
+const TEXT_MARK: char = '\u{0}';
+
+/// Guillemet encore ouvert à la fin de `line` (`open` : celui ouvert avant).
+fn scan_quotes(line: &str, mut open: Option<char>) -> Option<char> {
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (open, c) {
+            (Some('\''), '\'') => open = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (Some('"'), '"') => open = None,
+            (None, '\'' | '"') => open = Some(c),
+            (None, '#') => break,
+            _ => {}
+        }
+    }
+    open
+}
+
+/// Mot de fin d'un document intégré ouvert sur cette ligne (`cat <<FIN`).
+fn heredoc_word(line: &str) -> Option<String> {
+    let at = line.find("<<")?;
+    let rest = line[at + 2..].trim_start_matches(['-', ' ']);
+    if rest.starts_with('<') {
+        return None; // `<<<` : texte sur la même ligne
+    }
+    let word: String = rest
+        .trim_start_matches(['\'', '"'])
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (!word.is_empty()).then_some(word)
+}
+
 /// Traduit un script bash.
 pub fn convert(src: &str) -> Conversion {
     // 1. découpage en lignes logiques : `;` final, `; then`, `; do` séparés
+    // Un texte entre guillemets sur plusieurs lignes ou un document
+    // intégré (`<<FIN`) n'est jamais traduit en code : ses lignes restent
+    // en commentaire `# À TRADUIRE` (audit, entrees-08).
     let mut lines: Vec<(usize, String)> = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut heredoc: Option<String> = None;
     for (i, raw) in src.lines().enumerate() {
         let n = i + 1;
+        if let Some(end) = &heredoc {
+            if raw.trim() == end {
+                heredoc = None;
+            }
+            lines.push((n, format!("{TEXT_MARK}{}", raw.trim())));
+            continue;
+        }
+        let was_open = quote.is_some();
+        quote = scan_quotes(raw, quote);
+        if was_open || quote.is_some() {
+            lines.push((n, format!("{TEXT_MARK}{}", raw.trim())));
+            continue;
+        }
+        if let Some(end) = heredoc_word(raw) {
+            heredoc = Some(end);
+            lines.push((n, format!("{TEXT_MARK}{}", raw.trim())));
+            continue;
+        }
         let t = raw.trim();
         let mut rest = t.to_string();
         for kw in ["; then", "; do"] {
@@ -408,6 +468,13 @@ pub fn convert(src: &str) -> Conversion {
     let mut out = Conversion::default();
     let mut items: Vec<(usize, Item)> = Vec::new();
     for (idx, (n, l)) in lines.iter().enumerate() {
+        if let Some(text) = l.strip_prefix(TEXT_MARK) {
+            items.push((
+                *n,
+                Item::Todo(text.to_string(), "texte sur plusieurs lignes".into()),
+            ));
+            continue;
+        }
         let item = translate(&ctx, l, idx == 0);
         for d in dangers(l) {
             out.danger.push((*n, d));

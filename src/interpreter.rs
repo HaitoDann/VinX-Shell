@@ -544,10 +544,15 @@ impl Interpreter {
         self.checkpoint()
     }
 
+    /// L'instant où la limite `time` de `needs` est atteinte.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
     /// Vérifie Ctrl-C et la limite de temps (appelée à chaque tour de
     /// boucle : le cas courant, rien à signaler, est traité sans appel).
     #[inline]
-    fn checkpoint(&self) -> Result<()> {
+    pub fn checkpoint(&self) -> Result<()> {
         if self.cancel.is_none() && self.deadline.is_none() && !INTERRUPTED.load(Ordering::Relaxed)
         {
             return Ok(());
