@@ -241,7 +241,15 @@ impl Trash {
         Ok(self.run.as_mut().unwrap())
     }
 
-    fn record(&mut self, cwd: &Path, entry: serde_json::Value) -> Result<()> {
+    fn record(&mut self, cwd: &Path, mut entry: serde_json::Value) -> Result<()> {
+        // dossier réel de chaque chemin, pour refuser à l'annulation un
+        // dossier remplacé depuis par un lien (audit, secrets-09)
+        for key in ["path", "from", "to"] {
+            if let Some(p) = entry[key].as_str() {
+                let real = real_parent(Path::new(p));
+                entry[format!("{key}_dir")] = json!(real.to_string_lossy());
+            }
+        }
         let run = self.run(cwd)?;
         let mut line = entry.to_string();
         line.push('\n');
@@ -421,6 +429,20 @@ pub struct UndoReport {
 /// Annule une exécution (journal rejoué à l'envers). Avec `dry`, décrit
 /// seulement ce qui serait fait. Le dossier de l'exécution est retiré si
 /// tout a pu être annulé.
+/// Dossier parent d'un chemin, liens résolus.
+fn real_parent(path: &Path) -> PathBuf {
+    crate::permissions::resolve(path.parent().unwrap_or(Path::new("/")))
+}
+
+/// Vrai si un dossier noté au moment de l'action ne mène plus au même
+/// endroit (remplacé par un lien, par exemple).
+fn moved_dir(e: &serde_json::Value, key: &str) -> bool {
+    match (e[key].as_str(), e[format!("{key}_dir")].as_str()) {
+        (Some(p), Some(dir)) => real_parent(Path::new(p)) != Path::new(dir),
+        _ => false,
+    }
+}
+
 pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
     let text =
         std::fs::read_to_string(run.dir.join("journal.jsonl")).map_err(|e| io_err(&run.dir, e))?;
@@ -451,6 +473,12 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
                 "lost" => format!("{shown} : supprimé définitivement (trop gros), rien à faire"),
                 other => format!("opération inconnue `{other}`"),
             });
+            continue;
+        }
+        if ["path", "from", "to"].iter().any(|k| moved_dir(e, k)) {
+            rep.skipped.push(format!(
+                "{shown} : un dossier du chemin a changé (lien ?) depuis : non restauré"
+            ));
             continue;
         }
         let (ok, msg) = match e["op"].as_str().unwrap_or("") {

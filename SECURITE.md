@@ -21,6 +21,8 @@
 | 7 | Un programme confiné pouvait ouvrir des sockets **UDP** (et donc faire des requêtes DNS ou exfiltrer des données) malgré l'absence de `net` : Landlock ne filtre que le TCP | **Haute** (contournement des permissions) | Filtre seccomp : sans `net`, `socket(AF_INET/AF_INET6/AF_PACKET)` est refusé | `confined_program_cannot_open_network_sockets` |
 | 8 | Un programme confiné pouvait utiliser `io_uring`, `ptrace`, `unshare` ou `open_by_handle_at`, qui ouvrent des chemins de contournement du confinement | Moyenne | Ces appels système sont refusés par seccomp | `confined_program_cannot_open_network_sockets` |
 | 9 | Sous Windows, `memory` n'était pas appliqué et un programme pouvait lancer d'autres programmes hors de tout contrôle | Moyenne | Job Object : le programme est créé suspendu, enfermé, puis relancé | `confined_program_runs_inside_a_job_object` |
+| 10 | Un lien symbolique cassé placé dans un dossier `write` faisait écrire `save` et `cp` hors des droits (par exemple créer `~/.bash_aliases`, donc exécuter du code au prochain terminal). Trouvé par l'audit IA | Critique | Le contrôle des droits suit aussi les liens cassés jusqu'à leur cible | `audit_confinement_01`, `audit_confinement_02` |
+| 11 | `vxs undo` restaurait à travers un dossier remplacé par un lien pendant l'exécution, donc écrivait hors des droits du script. Trouvé par l'audit IA | Critique | La corbeille note le dossier réel de chaque chemin ; `undo` refuse si ce dossier a changé | `audit_secrets_09` |
 
 ## Protections ajoutées (chantier 2)
 
@@ -53,7 +55,7 @@
 
 ## Vérifié et sain
 
-- Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification.
+- Les liens symboliques ne permettent pas de lire ni d'écrire hors de `read` et `write` : les chemins sont résolus avant la vérification, liens cassés compris (cette ligne était fausse avant l'audit IA : faille n°10).
 - Les archives refusent `../`, les chemins absolus et les entrées de type lien.
 - `sqlite` passe les valeurs en paramètres : pas d'injection SQL.
 - Les fichiers JSON, YAML et TOML trop imbriqués sont refusés proprement.

@@ -46,6 +46,7 @@ peuvent encore changer avant la version finale.
 - Comparatif de performance VXS / Python / Lua (`bench/comparaison/`).
 - Modèles pour signaler un bug ou une commande bash qui manque (GitHub).
 - Cahier des charges de l'audit de sécurité par un comité de trois IA (`docs/audit/cahier-des-charges.md`).
+- Audit par un comité de trois sessions IA : 23 failles trouvées et reproduites (`docs/audit/`). Corrigées : les 3 critiques (écriture à travers un lien symbolique par `save`, `cp` et `vxs undo`).
 - Ce journal et la règle des numéros de version.
 
 ## 1.0.0-beta.2 — 2026-12-17

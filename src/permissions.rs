@@ -245,11 +245,33 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 /// Chemin réel : canonise la plus longue partie existante (liens résolus),
 /// puis ajoute le reste normalisé. Fonctionne pour des fichiers à créer.
+///
+/// Un lien symbolique cassé (cible pas encore créée) est suivi lui aussi :
+/// sinon le contrôle verrait `dossier/lien` alors que l'écriture créerait la
+/// cible ailleurs (audit, confinement-01).
 pub fn resolve(path: &Path) -> PathBuf {
-    let abs = normalize(path);
+    let mut abs = normalize(path);
     let mut existing = abs.clone();
-    let mut rest = Vec::new();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut hops = 0;
     loop {
+        let is_link = std::fs::symlink_metadata(&existing)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_link && existing.canonicalize().is_err() && hops < 40 {
+            if let Ok(target) = std::fs::read_link(&existing) {
+                hops += 1;
+                let base = existing.parent().map(Path::to_path_buf).unwrap_or_default();
+                let mut next = normalize(&base.join(target));
+                for part in rest.iter().rev() {
+                    next.push(part);
+                }
+                abs = next;
+                existing = abs.clone();
+                rest.clear();
+                continue;
+            }
+        }
         if let Ok(c) = existing.canonicalize() {
             let mut out = crate::platform::strip_verbatim(c);
             for part in rest.iter().rev() {
