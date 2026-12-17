@@ -1,6 +1,6 @@
-# Bienvenue dans VXS !            Appuyez sur F5 pour exécuter ce script.
-#                                 F6 le simule, F1 affiche l'aide, Ctrl-Q quitte.
-#
+# Bienvenue dans VXS !   Appuyez sur F5 : le résultat s'affiche dans la console.
+#   En bas, la console : cliquez dedans (ou F2) et tapez une commande,
+#   par exemple   ls ~ -> first 3   puis Entrée.    F1 : aide, Ctrl-Q : quitter.
 # VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
 # tableaux…) au lieu de texte à découper. Lisez, lancez, modifiez !
 
@@ -38,7 +38,7 @@ $moi -> to json -> print
 
 # 5. La sécurité : ce script n'a pas déclaré `write`, donc écrire est REFUSÉ,
 #    par VXS et par le système. L'éditeur l'a signalé AVANT l'exécution
-#    (marque rouge dans la marge, F2 pour voir les problèmes).
+#    (point rouge dans la marge ; F7 liste les problèmes dans la console).
 #    À l'exécution, l'erreur est attrapée et affichée.
 print ""
 try {

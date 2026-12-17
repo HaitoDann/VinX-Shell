@@ -52,12 +52,14 @@ vxs chsh             # essai, ajout à /etc/shells (sudo), puis chsh
 
 ### L'IDE intégré : `vxs ide`
 
-Un éditeur dans le terminal, sous Linux comme sous Windows (et à travers SSH) :
+Un éditeur dans le terminal, à la manière de PowerShell ISE, sous Linux comme
+sous Windows (et à travers SSH) : le script en haut, une console en bas.
 - même coloration que le REPL, indentation automatique, annuler/rétablir (Ctrl-Z/Ctrl-Y) ;
-- vérification en direct : ● erreur et ▲ attention dans la marge, détail dans le panneau **Problèmes** ;
-- **F5** exécute le script, **F6** le simule (`--dry-run`), la sortie s'affiche dans le panneau **Sortie** ; Échap l'arrête ;
-- **F8** insère le bloc `needs` proposé ; **F2** change de panneau ; **F1** affiche l'aide ;
-- Ctrl-S enregistre, Ctrl-Q quitte.
+- vérification en direct : ● erreur et ▲ attention dans la marge, message dans la barre d'état ; **F7** liste les problèmes dans la console ;
+- **F5** exécute le script, **F6** le simule (`--dry-run`) : la sortie s'affiche dans la console, à partir de son début ; Échap arrête ;
+- la **console** : on y tape une commande VXS puis Entrée (↑ ↓ pour les précédentes, `clear` la vide) ; chaque commande s'exécute à part ;
+- **F2** ou un clic passe de l'éditeur à la console ; la molette et PgPréc/PgSuiv font défiler ;
+- **F8** insère le bloc `needs` proposé ; **F1** affiche l'aide ; Ctrl-S enregistre, Ctrl-Q quitte.
 
 ### Extension VS Code
 

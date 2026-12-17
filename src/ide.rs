@@ -11,11 +11,14 @@
 
 use crate::check::{self, Report, Severity};
 use crate::highlight::{classify_with, default_resolver, defined_functions, Known, Style as Hl};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -226,18 +229,27 @@ impl Buffer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Panel {
-    Problems,
-    Output,
+pub enum Focus {
+    Editor,
+    Console,
 }
 
 enum Prompt {
     SaveAs(String),
 }
 
+/// Genre d'une ligne de la console (pour sa couleur).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Out,
+    Err,
+    Cmd,
+    Info,
+}
+
 struct Running {
     child: Child,
-    rx: Receiver<String>,
+    rx: Receiver<(bool, String)>,
 }
 
 pub struct App {
@@ -249,8 +261,18 @@ pub struct App {
     undo: Vec<Buffer>,
     redo: Vec<Buffer>,
     report: Report,
-    output: Vec<String>,
-    panel: Panel,
+    console: Vec<(Kind, String)>,
+    /// première ligne affichée de la console ; `None` : suit la fin
+    con_top: Option<usize>,
+    /// ligne de la console où commence l'exécution en cours
+    run_start: usize,
+    pub input: String,
+    in_col: usize,
+    history: Vec<String>,
+    hist_idx: Option<usize>,
+    pub focus: Focus,
+    editor_area: Rect,
+    console_area: Rect,
     status: String,
     prompt: Option<Prompt>,
     help: bool,
@@ -258,6 +280,9 @@ pub struct App {
     running: Option<Running>,
     pub quit: bool,
 }
+
+const HINTS: &str =
+    "F5 exécuter · F6 simuler · F2 console/éditeur · F1 aide · Ctrl-S enregistrer · Ctrl-Q quitter";
 
 fn color(s: Hl) -> Style {
     let st = Style::default();
@@ -325,6 +350,10 @@ fn render_line(text: &str, funcs: &[String], left: usize, width: usize) -> Line<
     Line::from(spans)
 }
 
+fn inside(r: Rect, x: u16, y: u16) -> bool {
+    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+
 impl App {
     pub fn new(path: Option<PathBuf>) -> std::io::Result<App> {
         let text = match &path {
@@ -341,10 +370,26 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             report: Report::default(),
-            output: Vec::new(),
-            panel: Panel::Problems,
-            status: "F1 aide · F5 exécuter · F6 simuler · Ctrl-S enregistrer · Ctrl-Q quitter"
-                .into(),
+            console: vec![
+                (
+                    Kind::Info,
+                    "Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).".into(),
+                ),
+                (
+                    Kind::Info,
+                    "F5 exécute le script du haut ; sa sortie s'affiche ici.".into(),
+                ),
+            ],
+            con_top: None,
+            run_start: 0,
+            input: String::new(),
+            in_col: 0,
+            history: Vec::new(),
+            hist_idx: None,
+            focus: Focus::Editor,
+            editor_area: Rect::default(),
+            console_area: Rect::default(),
+            status: HINTS.into(),
             prompt: None,
             help: false,
             quit_armed: false,
@@ -411,6 +456,60 @@ impl App {
         }
     }
 
+    fn say(&mut self, kind: Kind, text: impl Into<String>) {
+        self.console.push((kind, text.into()));
+        if self.console.len() > 5000 {
+            let n = self.console.len() - 5000;
+            self.console.drain(..n);
+            self.run_start = self.run_start.saturating_sub(n);
+        }
+    }
+
+    /// Lance `vxs` avec ces arguments ; la sortie arrive dans la console.
+    fn spawn(&mut self, args: Vec<std::ffi::OsString>, header: String) {
+        if self.running.is_some() {
+            self.status = "une exécution est déjà en cours (Échap pour l'arrêter)".into();
+            return;
+        }
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vxs"));
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .current_dir(self.workdir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let (tx, rx) = channel();
+                let out = child
+                    .stdout
+                    .take()
+                    .map(|p| (false, Box::new(p) as Box<dyn std::io::Read + Send>));
+                let err = child
+                    .stderr
+                    .take()
+                    .map(|p| (true, Box::new(p) as Box<dyn std::io::Read + Send>));
+                for (is_err, pipe) in [out, err].into_iter().flatten() {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                            if tx.send((is_err, line)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                self.say(Kind::Cmd, header);
+                self.run_start = self.console.len() - 1;
+                self.con_top = None;
+                self.running = Some(Running { child, rx });
+                self.status = "en cours… (Échap pour arrêter)".into();
+            }
+            Err(e) => self.status = format!("impossible de lancer vxs : {e}"),
+        }
+    }
+
     fn run(&mut self, dry: bool) {
         if self.running.is_some() {
             return;
@@ -420,79 +519,90 @@ impl App {
             return;
         }
         let path = self.path.clone().unwrap();
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vxs"));
-        let mut cmd = Command::new(exe);
+        let name = path.file_name().map_or(path.display().to_string(), |n| {
+            n.to_string_lossy().into_owned()
+        });
+        let mut args: Vec<std::ffi::OsString> = Vec::new();
         if dry {
-            cmd.arg("--dry-run");
+            args.push("--dry-run".into());
         }
-        cmd.arg(&path)
-            .current_dir(self.workdir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match cmd.spawn() {
-            Ok(mut child) => {
-                let (tx, rx) = channel();
-                for pipe in [
-                    child
-                        .stdout
-                        .take()
-                        .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-                    child
-                        .stderr
-                        .take()
-                        .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    let tx = tx.clone();
-                    std::thread::spawn(move || {
-                        use std::io::BufRead;
-                        for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
-                            if tx.send(line).is_err() {
-                                break;
-                            }
-                        }
-                    });
-                }
-                self.output = vec![format!(
-                    "── {} {} ──",
-                    if dry {
-                        "simulation de"
-                    } else {
-                        "exécution de"
-                    },
-                    path.display()
-                )];
-                self.panel = Panel::Output;
-                self.running = Some(Running { child, rx });
-                self.status = "en cours… (Échap pour arrêter)".into();
+        args.push(path.into_os_string());
+        let verb = if dry {
+            "simulation de"
+        } else {
+            "exécution de"
+        };
+        self.spawn(args, format!("▶ {verb} {name}"));
+    }
+
+    /// Exécute la ligne tapée dans la console.
+    fn submit(&mut self) {
+        let line = self.input.trim().to_string();
+        if self.running.is_some() {
+            self.status = "attendez la fin de l'exécution (Échap pour l'arrêter)".into();
+            return;
+        }
+        self.input.clear();
+        self.in_col = 0;
+        self.hist_idx = None;
+        if line.is_empty() {
+            return;
+        }
+        if self.history.last() != Some(&line) {
+            self.history.push(line.clone());
+        }
+        match line.as_str() {
+            "clear" | "cls" => {
+                self.console.clear();
+                self.con_top = None;
             }
-            Err(e) => self.status = format!("impossible de lancer vxs : {e}"),
+            "exit" => self.status = "Ctrl-Q pour quitter l'IDE".into(),
+            _ => self.spawn(
+                vec!["-c".into(), line.clone().into()],
+                format!("VXS ❯ {line}"),
+            ),
         }
     }
 
-    /// Récupère la sortie du script en cours ; appelé à chaque tour de boucle.
+    /// Récupère la sortie en cours ; appelé à chaque tour de boucle.
     pub fn poll(&mut self) {
-        let Some(r) = &mut self.running else { return };
-        while let Ok(l) = r.rx.try_recv() {
-            self.output.push(l);
-        }
-        if let Ok(Some(st)) = r.child.try_wait() {
-            // vide ce qui reste dans les tuyaux
-            std::thread::sleep(Duration::from_millis(20));
+        let mut got = Vec::new();
+        let mut done = None;
+        if let Some(r) = &mut self.running {
             while let Ok(l) = r.rx.try_recv() {
-                self.output.push(l);
+                got.push(l);
             }
+            if let Ok(Some(st)) = r.child.try_wait() {
+                // vide ce qui reste dans les tuyaux
+                std::thread::sleep(Duration::from_millis(20));
+                while let Ok(l) = r.rx.try_recv() {
+                    got.push(l);
+                }
+                done = Some(st);
+            }
+        }
+        for (is_err, l) in got {
+            self.say(if is_err { Kind::Err } else { Kind::Out }, l);
+        }
+        if let Some(st) = done {
             let msg = match st.code() {
-                Some(0) => "── terminé ──".to_string(),
-                Some(c) => format!("── terminé avec le code {c} ──"),
-                None => "── arrêté ──".to_string(),
+                Some(0) => "terminé".to_string(),
+                Some(c) => format!("terminé avec le code {c}"),
+                None => "arrêté".to_string(),
             };
-            self.output.push(msg.clone());
-            self.status = msg.trim_matches(|c| c == '─' || c == ' ').to_string();
             self.running = None;
+            // une sortie plus haute que la console : on montre son début
+            let h = self.console_height();
+            let n = self.console.len() - self.run_start + 1;
+            if h > 0 && n > h {
+                self.con_top = Some(self.run_start);
+                self.status = format!(
+                    "{msg} · début de la sortie affiché : molette ou PgPréc/PgSuiv pour défiler"
+                );
+            } else {
+                self.status = msg.clone();
+            }
+            self.say(Kind::Info, format!("── {msg} ──"));
         }
     }
 
@@ -501,6 +611,51 @@ impl App {
             let _ = r.child.kill();
             self.status = "arrêt demandé".into();
         }
+    }
+
+    /// Lignes visibles de l'historique de la console (sans la ligne de saisie).
+    fn console_height(&self) -> usize {
+        (self.console_area.height as usize).saturating_sub(3)
+    }
+
+    fn max_top(&self) -> usize {
+        self.console.len().saturating_sub(self.console_height())
+    }
+
+    fn scroll_console(&mut self, delta: isize) {
+        let max = self.max_top();
+        let cur = self.con_top.unwrap_or(max) as isize;
+        let next = (cur + delta).clamp(0, max as isize) as usize;
+        self.con_top = if next >= max { None } else { Some(next) };
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent) {
+        if self.help || self.prompt.is_some() {
+            return;
+        }
+        let in_console = inside(self.console_area, m.column, m.row);
+        let in_editor = inside(self.editor_area, m.column, m.row);
+        match m.kind {
+            MouseEventKind::ScrollUp if in_console => self.scroll_console(-3),
+            MouseEventKind::ScrollDown if in_console => self.scroll_console(3),
+            MouseEventKind::ScrollUp if in_editor => self.buf.move_by(-3, 0),
+            MouseEventKind::ScrollDown if in_editor => self.buf.move_by(3, 0),
+            MouseEventKind::Down(MouseButton::Left) if in_console => self.focus = Focus::Console,
+            MouseEventKind::Down(MouseButton::Left) if in_editor => {
+                self.focus = Focus::Editor;
+                let gutter = self.gutter();
+                let row = self.top + (m.row - self.editor_area.y) as usize;
+                let x = (m.column - self.editor_area.x) as usize;
+                self.buf.row = row.min(self.buf.lines.len() - 1);
+                self.buf.col =
+                    (self.left + x.saturating_sub(gutter)).min(char_len(self.buf.line()));
+            }
+            _ => {}
+        }
+    }
+
+    fn gutter(&self) -> usize {
+        format!("{}", self.buf.lines.len()).len().max(3) + 3
     }
 
     pub fn key(&mut self, k: KeyEvent) {
@@ -533,6 +688,7 @@ impl App {
         if !(ctrl && k.code == KeyCode::Char('q')) {
             self.quit_armed = false;
         }
+        // touches communes aux deux zones
         match (k.code, ctrl) {
             (KeyCode::Char('q'), true) => {
                 if self.dirty && !self.quit_armed {
@@ -542,10 +698,118 @@ impl App {
                     self.stop();
                     self.quit = true;
                 }
+                return;
             }
             (KeyCode::Char('s'), true) => {
                 self.save();
+                return;
             }
+            (KeyCode::Char('c'), true) | (KeyCode::Esc, _) => {
+                self.stop();
+                return;
+            }
+            (KeyCode::F(1), _) => {
+                self.help = true;
+                return;
+            }
+            (KeyCode::F(2), _) => {
+                self.focus = match self.focus {
+                    Focus::Editor => Focus::Console,
+                    Focus::Console => Focus::Editor,
+                };
+                return;
+            }
+            (KeyCode::F(5), _) => {
+                self.run(false);
+                return;
+            }
+            (KeyCode::F(6), _) => {
+                self.run(true);
+                return;
+            }
+            (KeyCode::F(7), _) => {
+                self.show_problems();
+                return;
+            }
+            (KeyCode::F(8), _) => {
+                match self.report.suggested_needs.clone() {
+                    Some(n) => {
+                        self.edit(|b| b.set_needs(&n));
+                        self.status = "bloc needs inséré".into();
+                    }
+                    None => self.status = "aucun bloc needs à proposer".into(),
+                }
+                return;
+            }
+            (KeyCode::PageUp, _) if self.focus == Focus::Console => {
+                let h = self.console_height().max(1) as isize;
+                self.scroll_console(-h);
+                return;
+            }
+            (KeyCode::PageDown, _) if self.focus == Focus::Console => {
+                let h = self.console_height().max(1) as isize;
+                self.scroll_console(h);
+                return;
+            }
+            _ => {}
+        }
+        match self.focus {
+            Focus::Editor => self.key_editor(k.code, ctrl),
+            Focus::Console => self.key_console(k.code, ctrl),
+        }
+    }
+
+    fn key_console(&mut self, code: KeyCode, ctrl: bool) {
+        match code {
+            KeyCode::Enter => self.submit(),
+            KeyCode::Char(c) if !ctrl => {
+                let i = byte_idx(&self.input, self.in_col);
+                self.input.insert(i, c);
+                self.in_col += 1;
+            }
+            KeyCode::Backspace if self.in_col > 0 => {
+                let s = byte_idx(&self.input, self.in_col - 1);
+                let e = byte_idx(&self.input, self.in_col);
+                self.input.replace_range(s..e, "");
+                self.in_col -= 1;
+            }
+            KeyCode::Delete if self.in_col < char_len(&self.input) => {
+                let s = byte_idx(&self.input, self.in_col);
+                let e = byte_idx(&self.input, self.in_col + 1);
+                self.input.replace_range(s..e, "");
+            }
+            KeyCode::Left => self.in_col = self.in_col.saturating_sub(1),
+            KeyCode::Right => self.in_col = (self.in_col + 1).min(char_len(&self.input)),
+            KeyCode::Home => self.in_col = 0,
+            KeyCode::End => self.in_col = char_len(&self.input),
+            KeyCode::Up if !self.history.is_empty() => {
+                let i = match self.hist_idx {
+                    None => self.history.len() - 1,
+                    Some(i) => i.saturating_sub(1),
+                };
+                self.hist_idx = Some(i);
+                self.input = self.history[i].clone();
+                self.in_col = char_len(&self.input);
+            }
+            KeyCode::Down => match self.hist_idx {
+                Some(i) if i + 1 < self.history.len() => {
+                    self.hist_idx = Some(i + 1);
+                    self.input = self.history[i + 1].clone();
+                    self.in_col = char_len(&self.input);
+                }
+                Some(_) => {
+                    self.hist_idx = None;
+                    self.input.clear();
+                    self.in_col = 0;
+                }
+                None => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn key_editor(&mut self, code: KeyCode, ctrl: bool) {
+        match (code, ctrl) {
             (KeyCode::Char('z'), true) => {
                 if let Some(prev) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.buf, prev));
@@ -560,34 +824,6 @@ impl App {
                     self.recheck();
                 }
             }
-            (KeyCode::Char('c'), true) | (KeyCode::Esc, _) => self.stop(),
-            (KeyCode::F(1), _) => self.help = true,
-            (KeyCode::F(2), _) => {
-                self.panel = if self.panel == Panel::Problems {
-                    Panel::Output
-                } else {
-                    Panel::Problems
-                }
-            }
-            (KeyCode::F(5), _) => self.run(false),
-            (KeyCode::F(6), _) => self.run(true),
-            (KeyCode::F(7), _) => {
-                self.recheck();
-                self.panel = Panel::Problems;
-                let n = self.report.diagnostics.len();
-                self.status = if n == 0 {
-                    "aucun problème".into()
-                } else {
-                    format!("{n} problème(s)")
-                };
-            }
-            (KeyCode::F(8), _) => match self.report.suggested_needs.clone() {
-                Some(n) => {
-                    self.edit(|b| b.set_needs(&n));
-                    self.status = "bloc needs inséré".into();
-                }
-                None => self.status = "aucun bloc needs à proposer".into(),
-            },
             (KeyCode::Char(c), false) => self.edit(|b| b.insert_char(c)),
             (KeyCode::Enter, _) => self.edit(Buffer::newline),
             (KeyCode::Tab, _) => self.edit(|b| b.insert_str(TAB)),
@@ -616,6 +852,52 @@ impl App {
         }
     }
 
+    /// F7 : la liste des problèmes du script, dans la console.
+    fn show_problems(&mut self) {
+        self.recheck();
+        let mut lines = Vec::new();
+        for d in &self.report.diagnostics {
+            let (r, c) = d.span.map_or((0, 0), |s| self.buf.locate(s.start));
+            let kind = match d.severity {
+                Severity::Error => Kind::Err,
+                _ => Kind::Info,
+            };
+            lines.push((
+                kind,
+                format!(
+                    "ligne {}:{}  {}  {}",
+                    r + 1,
+                    c + 1,
+                    d.severity.label(),
+                    d.message
+                ),
+            ));
+        }
+        if let Some(n) = &self.report.suggested_needs {
+            lines.push((
+                Kind::Info,
+                format!(
+                    "F8 insère : {}",
+                    n.split_whitespace().collect::<Vec<_>>().join(" ")
+                ),
+            ));
+        }
+        let n = self.report.diagnostics.len();
+        self.say(Kind::Cmd, "▶ vérification du script (F7)");
+        if lines.is_empty() {
+            self.say(Kind::Info, "aucun problème détecté");
+        }
+        for (k, l) in lines {
+            self.say(k, l);
+        }
+        self.con_top = None;
+        self.status = if n == 0 {
+            "aucun problème".into()
+        } else {
+            format!("{n} problème(s) : voir la console")
+        };
+    }
+
     /// Diagnostics par ligne (le plus grave d'abord).
     fn line_marks(&self) -> Vec<Option<(Severity, String)>> {
         let mut marks: Vec<Option<(Severity, String)>> = vec![None; self.buf.lines.len()];
@@ -629,20 +911,22 @@ impl App {
     }
 
     pub fn draw(&mut self, f: &mut Frame) {
-        let [title, main, panel, status] = Layout::vertical([
+        let [title, main, console, status] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Min(5),
-            Constraint::Length(9),
+            Constraint::Fill(3),
+            Constraint::Fill(2),
             Constraint::Length(1),
         ])
         .areas(f.area());
+        self.editor_area = main;
+        self.console_area = console;
 
         // titre
         let name = self
             .path
             .as_ref()
             .map_or("(nouveau script)".to_string(), |p| p.display().to_string());
-        let t = format!(" VXS IDE — {name}{}", if self.dirty { " ●" } else { "" });
+        let t = format!(" VXS — {name}{}", if self.dirty { " ●" } else { "" });
         f.render_widget(
             Paragraph::new(t).style(
                 Style::default()
@@ -655,7 +939,7 @@ impl App {
 
         // éditeur
         let marks = self.line_marks();
-        let gutter = format!("{}", self.buf.lines.len()).len().max(3) + 3;
+        let gutter = self.gutter();
         let height = (main.height as usize).max(1);
         let width = (main.width as usize).saturating_sub(gutter).max(1);
         if self.buf.row < self.top {
@@ -679,7 +963,7 @@ impl App {
                 Some((Severity::Info, _)) => ("i", Style::default().fg(Color::Blue)),
                 None => (" ", Style::default()),
             };
-            let num_style = if i == self.buf.row {
+            let num_style = if i == self.buf.row && self.focus == Focus::Editor {
                 Style::default().fg(Color::White)
             } else {
                 Style::default().fg(Color::DarkGray)
@@ -693,88 +977,89 @@ impl App {
             lines.push(Line::from(spans));
         }
         f.render_widget(Paragraph::new(lines), main);
-        if self.prompt.is_none() && !self.help {
-            f.set_cursor_position((
-                (main.x as usize + gutter + self.buf.col - self.left) as u16,
-                (main.y as usize + self.buf.row - self.top) as u16,
-            ));
-        }
 
-        // panneau du bas
-        let (ptitle, plines): (String, Vec<Line>) = match self.panel {
-            Panel::Problems => {
-                let mut v: Vec<Line> = self
-                    .report
-                    .diagnostics
-                    .iter()
-                    .map(|d| {
-                        let (r, c) = d.span.map_or((0, 0), |s| self.buf.locate(s.start));
-                        let st = match d.severity {
-                            Severity::Error => Style::default().fg(Color::Red),
-                            Severity::Warning => Style::default().fg(Color::Yellow),
-                            Severity::Info => Style::default().fg(Color::Blue),
-                        };
-                        Line::from(vec![
-                            Span::styled(
-                                format!("{:>4}:{:<3} {:<9} ", r + 1, c + 1, d.severity.label()),
-                                st,
-                            ),
-                            Span::raw(d.message.clone()),
-                        ])
-                    })
-                    .collect();
-                if let Some(n) = &self.report.suggested_needs {
-                    v.push(Line::from(vec![
-                        Span::styled(
-                            "  F8 ",
-                            Style::default()
-                                .fg(Color::Green)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(format!(
-                            "insérer : {}",
-                            n.split_whitespace().collect::<Vec<_>>().join(" ")
-                        )),
-                    ]));
-                }
-                if v.is_empty() {
-                    v.push(Line::styled(
-                        "  aucun problème détecté",
-                        Style::default().fg(Color::Green),
-                    ));
-                }
-                (
-                    format!(
-                        " Problèmes ({}) — F2 : sortie ",
-                        self.report.diagnostics.len()
-                    ),
-                    v,
-                )
-            }
-            Panel::Output => {
-                let inner = panel.height.saturating_sub(2) as usize;
-                let start = self.output.len().saturating_sub(inner);
-                let v = self.output[start..]
-                    .iter()
-                    .map(|l| Line::raw(l.clone()))
-                    .collect();
-                (" Sortie — F2 : problèmes ".to_string(), v)
-            }
+        // console : historique puis ligne de saisie
+        let focused = self.focus == Focus::Console;
+        let border = if focused {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        let h = self.console_height();
+        let max = self.max_top();
+        let top = self.con_top.unwrap_or(max).min(max);
+        let more_below = top < max;
+        let mut v: Vec<Line> = self
+            .console
+            .iter()
+            .skip(top)
+            .take(h)
+            .map(|(k, l)| {
+                let st = match k {
+                    Kind::Out => Style::default(),
+                    Kind::Err => Style::default().fg(Color::LightRed),
+                    Kind::Cmd => Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                    Kind::Info => Style::default().fg(Color::DarkGray),
+                };
+                Line::styled(l.clone(), st)
+            })
+            .collect();
+        while v.len() < h {
+            v.push(Line::raw(""));
+        }
+        let ps = "VXS ❯ ";
+        let in_width = (console.width as usize).saturating_sub(2 + char_len(ps) + 1);
+        let in_left = self.in_col.saturating_sub(in_width);
+        let shown: String = self.input.chars().skip(in_left).take(in_width).collect();
+        let mut input_spans = vec![Span::styled(
+            ps,
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        )];
+        input_spans.extend(render_line(&shown, &funcs, 0, in_width).spans);
+        v.push(Line::from(input_spans));
+        let ctitle = if more_below {
+            " Console — ↓ suite plus bas (molette, PgSuiv) ".to_string()
+        } else {
+            " Console ".to_string()
         };
         f.render_widget(
-            Paragraph::new(plines).block(Block::bordered().title(ptitle)),
-            panel,
+            Paragraph::new(v).block(Block::bordered().border_style(border).title(ctitle)),
+            console,
         );
 
+        if self.prompt.is_none() && !self.help {
+            match self.focus {
+                Focus::Editor => f.set_cursor_position((
+                    (main.x as usize + gutter + self.buf.col - self.left) as u16,
+                    (main.y as usize + self.buf.row - self.top) as u16,
+                )),
+                Focus::Console => f.set_cursor_position((
+                    (console.x as usize + 1 + char_len(ps) + self.in_col - in_left) as u16,
+                    (console.y as usize + 1 + h) as u16,
+                )),
+            }
+        }
+
         // barre d'état : message du problème sur la ligne courante, sinon l'état
-        let cur = marks.get(self.buf.row).cloned().flatten().map(|(_, m)| m);
+        let cur = if self.focus == Focus::Editor {
+            marks.get(self.buf.row).cloned().flatten().map(|(_, m)| m)
+        } else {
+            None
+        };
         let left = match &self.prompt {
             Some(Prompt::SaveAs(n)) => {
                 format!(" Enregistrer sous : {n}▏ (Entrée valider, Échap annuler)")
             }
             None => cur.map_or_else(|| format!(" {}", self.status), |m| format!(" ⚠ {m}")),
         };
-        let pos = format!("L{} C{} ", self.buf.row + 1, self.buf.col + 1);
+        let pos = match self.focus {
+            Focus::Editor => format!("L{} C{} ", self.buf.row + 1, self.buf.col + 1),
+            Focus::Console => "console ".to_string(),
+        };
         let pad = (status.width as usize).saturating_sub(char_len(&left) + pos.len());
         f.render_widget(
             Paragraph::new(format!("{left}{}{pos}", " ".repeat(pad)))
@@ -783,29 +1068,30 @@ impl App {
         );
 
         if self.help {
-            let area = centered(f.area(), 72, 22);
+            let area = centered(f.area(), 76, 23);
             f.render_widget(Clear, area);
             let text = "\
-Raccourcis
-  F5            exécuter le script (enregistré d'abord)
-  F6            simuler (--dry-run) : rien n'est modifié
-  Échap/Ctrl-C  arrêter l'exécution
-  F7            vérifier         F8  insérer le bloc needs proposé  
-  F2            panneau Problèmes / Sortie
-  Ctrl-S        enregistrer      Ctrl-Q  quitter
-  Ctrl-Z/Ctrl-Y annuler / rétablir
-  Tab           indenter         Début/Fin, PgPréc/PgSuiv, Ctrl-Début/Fin
+Script (en haut)
+  F5            exécuter (enregistre d'abord)    F6  simuler : rien n'est modifié
+  F7            vérifier                          F8  insérer le bloc needs proposé
+  Ctrl-S        enregistrer                       Ctrl-Z / Ctrl-Y  annuler, rétablir
+  Échap         arrêter l'exécution               Tab  indenter
 
-Marge : ● erreur   ▲ attention. Le message de la ligne courante
-s'affiche dans la barre d'état.
+Console (en bas)
+  Entrée        exécuter la commande tapée        ↑ ↓  commandes précédentes
+  PgPréc/PgSuiv faire défiler                     clear  vider la console
+  Chaque commande s'exécute à part : une variable du script n'y existe pas.
 
-Aide du langage : lancez `vxs`, puis `help`, `help needs`, `help ls`…
+Partout
+  F2 ou clic    passer de l'éditeur à la console  molette  faire défiler
+  F1            cette aide                        Ctrl-Q  quitter
 
-                 (une touche pour fermer)";
+Marge : ● erreur  ▲ attention ; le message s'affiche dans la barre d'état.
+Aide du langage : tapez `help` dans la console (`help ls`, `help needs`…).
+
+                       (une touche pour fermer)";
             f.render_widget(
-                Paragraph::new(text)
-                    .wrap(Wrap { trim: false })
-                    .block(Block::bordered().title(" Aide — VXS IDE ")),
+                Paragraph::new(text).block(Block::bordered().title(" Aide — VXS ")),
                 area,
             );
         }
@@ -822,20 +1108,22 @@ fn centered(r: Rect, w: u16, h: u16) -> Rect {
 pub fn run(path: Option<PathBuf>) -> std::io::Result<()> {
     let mut app = App::new(path)?;
     let mut terminal = ratatui::init();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
     let r = (|| -> std::io::Result<()> {
         while !app.quit {
             app.poll();
             terminal.draw(|f| app.draw(f))?;
             if event::poll(Duration::from_millis(80))? {
-                if let Event::Key(k) = event::read()? {
-                    if k.kind == KeyEventKind::Press {
-                        app.key(k);
-                    }
+                match event::read()? {
+                    Event::Key(k) if k.kind == KeyEventKind::Press => app.key(k),
+                    Event::Mouse(m) => app.mouse(m),
+                    _ => {}
                 }
             }
         }
         Ok(())
     })();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
     ratatui::restore();
     r
 }
@@ -993,9 +1281,10 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(screen.contains("VXS IDE"));
+        assert!(screen.contains("VXS — (nouveau script)"));
         assert!(screen.contains("print \"Bonjour\""));
-        assert!(screen.contains("Problèmes"));
+        assert!(screen.contains("Console"));
+        assert!(screen.contains("VXS ❯"));
         assert!(screen.contains("`$inconnue` inconnue"));
         app.help = true;
         term.draw(|f| app.draw(f)).unwrap();
@@ -1006,6 +1295,92 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(screen.contains("Raccourcis"));
+        assert!(screen.contains("Script (en haut)"));
+    }
+
+    fn screen_of(app: &mut App, w: u16, h: u16) -> String {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer().clone();
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn f2_switches_focus_and_console_edits_input() {
+        let mut app = App::new(None).unwrap();
+        key(&mut app, KeyCode::F(2), false);
+        assert_eq!(app.focus, Focus::Console);
+        for c in "ls .".chars() {
+            key(&mut app, KeyCode::Char(c), false);
+        }
+        assert_eq!(app.input, "ls .");
+        // les touches de la console ne touchent pas au script
+        assert_eq!(app.buf.lines[1], "print \"Bonjour\"");
+        key(&mut app, KeyCode::Left, false);
+        key(&mut app, KeyCode::Backspace, false);
+        assert_eq!(app.input, "ls.");
+        let s = screen_of(&mut app, 90, 24);
+        assert!(s.contains("VXS ❯ ls."), "{s}");
+        key(&mut app, KeyCode::F(2), false);
+        assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn console_clear_and_history() {
+        let mut app = App::new(None).unwrap();
+        app.focus = Focus::Console;
+        for c in "clear".chars() {
+            key(&mut app, KeyCode::Char(c), false);
+        }
+        key(&mut app, KeyCode::Enter, false);
+        assert!(app.console.is_empty());
+        assert!(app.input.is_empty());
+        key(&mut app, KeyCode::Up, false);
+        assert_eq!(app.input, "clear");
+        key(&mut app, KeyCode::Down, false);
+        assert_eq!(app.input, "");
+    }
+
+    #[test]
+    fn f7_lists_problems_in_console() {
+        let mut app = App::new(None).unwrap();
+        key(&mut app, KeyCode::Char('$'), false);
+        key(&mut app, KeyCode::Char('z'), false);
+        key(&mut app, KeyCode::F(7), false);
+        let text: Vec<&str> = app.console.iter().map(|(_, l)| l.as_str()).collect();
+        assert!(text.iter().any(|l| l.contains("vérification")), "{text:?}");
+        assert!(text.iter().any(|l| l.starts_with("ligne 1:")), "{text:?}");
+    }
+
+    #[test]
+    fn console_scrolls_and_shows_start_of_long_output() {
+        let mut app = App::new(None).unwrap();
+        let _ = screen_of(&mut app, 90, 30);
+        let h = app.console_height();
+        app.run_start = app.console.len();
+        app.say(Kind::Cmd, "▶ exécution de x.vxs");
+        for i in 0..40 {
+            app.say(Kind::Out, format!("ligne {i}"));
+        }
+        // fin d'exécution simulée : la vue revient au début de la sortie
+        app.con_top = Some(app.run_start);
+        let s = screen_of(&mut app, 90, 30);
+        assert!(s.contains("▶ exécution de x.vxs"), "{s}");
+        assert!(s.contains("suite plus bas"), "{s}");
+        app.scroll_console(1000);
+        assert_eq!(app.con_top, None);
+        let s = screen_of(&mut app, 90, 30);
+        assert!(s.contains("ligne 39"));
+        assert!(h > 3);
+        app.focus = Focus::Console;
+        key(&mut app, KeyCode::PageUp, false);
+        assert!(app.con_top.is_some());
     }
 }

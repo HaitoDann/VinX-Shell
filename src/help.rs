@@ -232,7 +232,7 @@ Ce que VXS protège
         "\
 Outils
   vxs check script.vxs     vérifie sans exécuter et propose le bloc needs
-  vxs ide script.vxs       éditeur dans le terminal (F5 exécuter, F6 simuler, F8 needs)
+  vxs ide script.vxs       éditeur et console (F5 exécuter, F6 simuler, F2 console)
   vxs trust script.vxs     valide un script ; --require-trust n'exécute que ceux-là
   ~/.config/vxs/config.vxs exécuté au démarrage du REPL ; def prompt() { … } change l'invite
   Ctrl-C                   interrompt la commande en cours",

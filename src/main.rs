@@ -34,7 +34,7 @@ usage :
   vxs [options] script.vxs [args…]
   vxs [options] -c \"code\"
   vxs check script.vxs         vérifie un script sans l'exécuter
-  vxs ide [script.vxs]         éditeur intégré (F5 exécuter, F6 simulation)
+  vxs ide [script.vxs]         éditeur + console (F5 exécuter, F6 simulation)
   vxs trust script.vxs         valide un script après relecture
   vxs untrust script.vxs       retire la validation
   vxs trusted                  liste les scripts validés
@@ -78,7 +78,7 @@ usage:
   vxs [options] script.vxs [args…]
   vxs [options] -c \"code\"
   vxs check script.vxs         checks a script without running it
-  vxs ide [script.vxs]         built-in editor (F5 run, F6 simulate)
+  vxs ide [script.vxs]         editor + console (F5 run, F6 simulate)
   vxs trust script.vxs         approves a script after review
   vxs untrust script.vxs       removes the approval
   vxs trusted                  lists approved scripts

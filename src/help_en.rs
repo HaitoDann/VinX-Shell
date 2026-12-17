@@ -234,7 +234,7 @@ What VXS protects
         "\
 Tools
   vxs check script.vxs     checks without running and suggests the needs block
-  vxs ide script.vxs       editor in the terminal (F5 run, F6 simulate, F8 needs)
+  vxs ide script.vxs       editor and console (F5 run, F6 simulate, F2 console)
   vxs trust script.vxs     approves a script; --require-trust only runs those
   ~/.config/vxs/config.vxs run when the REPL starts; def prompt() { … } changes the prompt
   Ctrl-C                   interrupts the current command
