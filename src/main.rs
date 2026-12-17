@@ -292,7 +292,16 @@ fn real_main() -> ExitCode {
             }
             Err(e) => return fail(format!("impossible de lire {f} : {e}")),
         },
-        (None, None) => return repl(it, no_config),
+        (None, None) => {
+            // un script envoyé par l'entrée standard n'a pas été approuvé
+            // (audit, secrets-11)
+            if require_trust && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return fail(
+                    "--require-trust : un script lu sur l'entrée standard n'est pas approuvé ; passez un fichier",
+                );
+            }
+            return repl(it, no_config);
+        }
     };
     match it.run_source(&src, mode) {
         Ok(()) => ExitCode::SUCCESS,

@@ -257,7 +257,28 @@ fn temp() -> Result<Temp> {
 }
 
 /// Déplace (ou copie) un dossier téléchargé à sa place définitive.
+/// Refuse un dossier de modules remplacé par un lien : l'installation ou la
+/// suppression se ferait ailleurs que dans le projet (audit, secrets-10).
+fn no_link(path: &Path) -> Result<()> {
+    let mut p = path.to_path_buf();
+    for _ in 0..2 {
+        if p.symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(err(format!(
+                "{} est un lien symbolique : refusé",
+                p.display()
+            )));
+        }
+        if !p.pop() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn install_dir(from: &Path, to: &Path) -> Result<()> {
+    no_link(to)?;
     if to.exists() {
         std::fs::remove_dir_all(to).map_err(|e| err(format!("{} : {e}", to.display())))?;
     }
@@ -364,6 +385,7 @@ pub fn remove(project: &Path, name: &str) -> Result<()> {
         return Err(err(format!("module `{name}` absent de {LOCK}")));
     }
     let dir = project.join(MODULES_DIR).join(name);
+    no_link(&dir)?;
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| err(format!("{} : {e}", dir.display())))?;
     }

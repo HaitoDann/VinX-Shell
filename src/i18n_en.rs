@@ -3,6 +3,8 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("{} est un lien symbolique : refusé", "{} is a symbolic link: refused"),
+    ("--require-trust : un script lu sur l'entrée standard n'est pas approuvé ; passez un fichier", "--require-trust: a script read from standard input is not approved; pass a file"),
     // erreurs générales
     ("journal d'audit inaccessible ({}) : {} — action annulée", "audit log unavailable ({}): {} — action cancelled"),
     ("`{}` ne connaît pas l'option --{} (options : {})", "`{}` has no option --{} (options: {})"),

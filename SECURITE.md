@@ -23,6 +23,13 @@
 | 9 | Sous Windows, `memory` n'était pas appliqué et un programme pouvait lancer d'autres programmes hors de tout contrôle | Moyenne | Job Object : le programme est créé suspendu, enfermé, puis relancé | `confined_program_runs_inside_a_job_object` |
 | 10 | Un lien symbolique cassé placé dans un dossier `write` faisait écrire `save` et `cp` hors des droits (par exemple créer `~/.bash_aliases`, donc exécuter du code au prochain terminal). Trouvé par l'audit IA | Critique | Le contrôle des droits suit aussi les liens cassés jusqu'à leur cible | `audit_confinement_01`, `audit_confinement_02` |
 | 11 | `vxs undo` restaurait à travers un dossier remplacé par un lien pendant l'exécution, donc écrivait hors des droits du script. Trouvé par l'audit IA | Critique | La corbeille note le dossier réel de chaque chemin ; `undo` refuse si ce dossier a changé | `audit_secrets_09` |
+| 12 | Un secret contenant `"` ou `\` restait lisible dans le journal d'audit (échappement JSON), et un script pouvait rendre ses actions illisibles en déclarant comme secret le nom d'un champ. Audit IA | Haute | Masquage valeur par valeur avant la mise en JSON ; les champs du journal ne sont jamais masqués | `audit_secrets_01`, `audit_secrets_05` |
+| 13 | Un secret contenant une apostrophe s'affichait en `--dry-run`. Audit IA | Haute | Masqué avant la mise entre apostrophes | `audit_secrets_02` |
+| 14 | `save` écrivait en clair un secret réapparu dans la sortie d'un programme. Audit IA | Moyenne | `save` masque les secrets connus dans ce qu'il écrit | `audit_secrets_03` |
+| 15 | `reveal` puis `upper`, `split`… affichaient le secret. Audit IA | Haute | Le résultat d'une commande intégrée appliquée à un texte qui contient un secret est lui-même un secret | `audit_secrets_04` |
+| 16 | `vxs undo` écrasait un fichier modifié depuis `save --force`/`cp --force` ou `save --append`, et supprimait un dossier modifié à taille égale. Audit IA | Moyenne | Empreinte SHA-256 notée après chaque écriture et sur tout l'arbre d'un dossier ; rien n'est touché si elle a changé | `audit_secrets_06` à `08` |
+| 17 | `vxs install`, `add` et `remove` suivaient un lien `vxs_modules` hors du projet. Audit IA | Haute | Un dossier de modules qui est un lien est refusé | `audit_secrets_10` |
+| 18 | `--require-trust` ne s'appliquait pas à un script envoyé sur l'entrée standard. Audit IA | Haute | Refusé : il faut passer un fichier | `audit_secrets_11` |
 
 ## Protections ajoutées (chantier 2)
 

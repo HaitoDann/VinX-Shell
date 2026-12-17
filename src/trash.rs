@@ -136,9 +136,50 @@ fn fingerprint(p: &Path) -> (u64, u64, String) {
         Ok(m) if m.file_type().is_symlink() => std::fs::read_link(p)
             .map(|t| t.to_string_lossy().into_owned())
             .unwrap_or_default(),
+        // dossier : noms, contenus et cibles de liens de tout l'arbre
+        // (audit, secrets-07)
+        Ok(m) if m.is_dir() => tree_digest(p),
         _ => String::new(),
     };
     (acc.0, acc.1, content)
+}
+
+/// SHA-256 d'un dossier : chaque chemin relatif, avec le contenu de chaque
+/// fichier ou la cible de chaque lien.
+fn tree_digest(root: &Path) -> String {
+    use sha2::Digest;
+    fn walk(root: &Path, p: &Path, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            let Ok(m) = path.symlink_metadata() else {
+                continue;
+            };
+            if m.is_dir() {
+                out.push((rel, "d".into()));
+                walk(root, &path, out);
+            } else {
+                let (_, _, c) = fingerprint(&path);
+                out.push((rel, c));
+            }
+        }
+    }
+    let mut items = Vec::new();
+    walk(root, root, &mut items);
+    items.sort();
+    let mut h = sha2::Sha256::new();
+    for (name, c) in items {
+        h.update(name.as_bytes());
+        h.update([0]);
+        h.update(c.as_bytes());
+        h.update([0]);
+    }
+    format!("{:x}", h.finalize())
 }
 
 /// Copie récursive (liens recopiés comme liens).
@@ -349,12 +390,24 @@ impl Trash {
         )
     }
 
-    /// `save --append` : la taille avant ajout.
+    /// `save --append` : la taille avant ajout, et l'empreinte après.
     pub fn appended(&mut self, path: &Path, before: u64, cwd: &Path) -> Result<()> {
         let after = path.metadata().map_or(0, |m| m.len());
+        let (_, _, content) = fingerprint(path);
         self.record(
             cwd,
-            json!({"op": "appended", "path": path.to_string_lossy(), "len": before, "after": after}),
+            json!({"op": "appended", "path": path.to_string_lossy(), "len": before, "after": after, "content": content}),
+        )
+    }
+
+    /// Un fichier réécrit sur place : son empreinte après l'écriture, pour
+    /// ne pas écraser à l'annulation une modification faite depuis
+    /// (audit, secrets-06).
+    pub fn written(&mut self, path: &Path, cwd: &Path) -> Result<()> {
+        let (_, _, content) = fingerprint(path);
+        self.record(
+            cwd,
+            json!({"op": "written", "path": path.to_string_lossy(), "content": content}),
         )
     }
 }
@@ -384,8 +437,11 @@ pub fn runs(cfg: &Config) -> Vec<RunInfo> {
                 .ok()
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
-            let ops = std::fs::read_to_string(dir.join("journal.jsonl"))
-                .map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count());
+            let ops = std::fs::read_to_string(dir.join("journal.jsonl")).map_or(0, |t| {
+                t.lines()
+                    .filter(|l| !l.trim().is_empty() && !l.contains("\"op\":\"written\""))
+                    .count()
+            });
             RunInfo {
                 script: meta["script"].as_str().unwrap_or("?").to_string(),
                 cwd: meta["cwd"].as_str().unwrap_or("?").to_string(),
@@ -455,8 +511,11 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
         skipped: vec![],
     };
     let s = |v: &serde_json::Value, k: &str| PathBuf::from(v[k].as_str().unwrap_or_default());
-    for e in entries.iter().rev() {
+    for (i, e) in entries.iter().enumerate().rev() {
         let path = s(e, "path");
+        if e["op"] == "written" {
+            continue;
+        }
         let shown = path.display().to_string();
         if dry {
             // simulation : chaque étape dépend des précédentes, on la décrit
@@ -470,6 +529,7 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
                 ),
                 "created" => format!("retirer {shown} (créé par l'exécution), s'il n'a pas changé"),
                 "appended" => format!("retirer l'ajout à {shown}, s'il n'a pas changé"),
+                "written" => continue,
                 "lost" => format!("{shown} : supprimé définitivement (trop gros), rien à faire"),
                 other => format!("opération inconnue `{other}`"),
             });
@@ -501,6 +561,19 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
             }
             "overwritten" => {
                 let src = run.dir.join(e["store"].as_str().unwrap_or("?"));
+                let after = entries[i + 1..]
+                    .iter()
+                    .find(|w| w["op"] == "written" && w["path"] == e["path"]);
+                let changed = after
+                    .is_some_and(|w| w["content"].as_str() != Some(fingerprint(&path).2.as_str()));
+                let link = path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_symlink());
+                if changed || link {
+                    rep.skipped
+                        .push(format!("{shown} a été modifié depuis : gardé"));
+                    continue;
+                }
                 // réécrit sur place : les droits du fichier sont gardés
                 match std::fs::read(&src).and_then(|b| std::fs::write(&path, b)) {
                     Ok(()) => (true, format!("ancien contenu remis : {shown}")),
@@ -545,7 +618,10 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
             "appended" => {
                 let len = e["len"].as_u64().unwrap_or(0);
                 let cur = path.metadata().map_or(u64::MAX, |m| m.len());
-                if Some(cur) != e["after"].as_u64() {
+                let same_content = e["content"]
+                    .as_str()
+                    .is_none_or(|c| c == fingerprint(&path).2);
+                if Some(cur) != e["after"].as_u64() || !same_content {
                     (false, format!("{shown} a été modifié depuis : ajout gardé"))
                 } else {
                     match std::fs::OpenOptions::new()

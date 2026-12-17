@@ -186,8 +186,12 @@ pub fn cp(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
             std::fs::remove_dir_all(&dst).map_err(|e| io(&dst, e))?;
         }
         copy_recursive(&src, &dst).map_err(|e| io(&src, e))?;
-        if let (Some(t), false) = (&trash, in_place) {
-            lock(t).created(&dst, &cwd)?;
+        if let Some(t) = &trash {
+            if in_place {
+                lock(t).written(&dst, &cwd)?;
+            } else {
+                lock(t).created(&dst, &cwd)?;
+            }
         }
         Ok(Value::Nothing)
     })
@@ -242,7 +246,9 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
     }
     it.check_write(&p)?;
     let text = match input {
-        Value::String(t) => t,
+        // un secret réapparu dans un texte (sortie d'un programme) n'est
+        // pas écrit en clair (audit, secrets-03)
+        Value::String(t) => crate::value::mask(&t).into_owned(),
         Value::Nothing => String::new(),
         // format choisi d'après l'extension (.csv, .yaml, .toml…), JSON sinon
         other => {
@@ -250,7 +256,7 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
                 .extension()
                 .and_then(|e| crate::formats::for_extension(&e.to_string_lossy()))
                 .unwrap_or("json");
-            crate::formats::encode(fmt, &other)?
+            crate::value::mask(&crate::formats::encode(fmt, &other)?).into_owned()
         }
     };
     let label = if append { "save --append" } else { "save" };
@@ -276,7 +282,7 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
             match (existed, append) {
                 (false, _) => lock(t).created(&p, &cwd)?,
                 (true, true) => lock(t).appended(&p, before, &cwd)?,
-                (true, false) => {}
+                (true, false) => lock(t).written(&p, &cwd)?,
             }
         }
         Ok(Value::Nothing)

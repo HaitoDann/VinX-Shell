@@ -1257,7 +1257,13 @@ impl Interpreter {
                 return self.call(&f, input, args, c.span);
             }
             if let Some(f) = builtins::lookup(&c.name) {
-                return f(self, input, args).map_err(|e| e.with_span(c.span));
+                // un texte qui contient un secret (sortie de `reveal`) rend
+                // un secret : `upper`, `split`… ne le dévoilent pas (audit,
+                // secrets-04)
+                let tainted = matches!(&input, Value::String(t)
+                    if matches!(crate::value::mask(t), std::borrow::Cow::Owned(_)));
+                let out = f(self, input, args).map_err(|e| e.with_span(c.span))?;
+                return Ok(if tainted { taint(out) } else { out });
             }
         }
         self.external(c, input, args, capture)
@@ -1510,10 +1516,14 @@ impl Interpreter {
     ) -> Result<Value> {
         if self.dry_run {
             let shown: Vec<String> = std::iter::once(action.to_string())
-                .chain(
-                    args.iter()
-                        .map(|a| if a == "|" { a.clone() } else { quote(a) }),
-                )
+                .chain(args.iter().map(|a| {
+                    if a == "|" {
+                        a.clone()
+                    } else {
+                        // masqué avant les apostrophes (audit, secrets-02)
+                        quote(&crate::value::mask(a))
+                    }
+                }))
                 .collect();
             self.emit(&format!("[DRY] {}", shown.join(" ")))?;
             return Ok(Value::Nothing);
@@ -2533,5 +2543,14 @@ pub(crate) fn killed_by_sigpipe(st: &std::process::ExitStatus) -> bool {
     {
         let _ = st;
         false
+    }
+}
+
+/// Transforme en secrets les textes d'un résultat calculé à partir d'un secret.
+fn taint(v: Value) -> Value {
+    match v {
+        Value::String(t) => Value::Secret(crate::value::Secret::new(t)),
+        Value::List(items) => Value::List(items.into_iter().map(taint).collect()),
+        other => other,
     }
 }

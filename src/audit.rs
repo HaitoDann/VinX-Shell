@@ -83,7 +83,12 @@ impl Audit {
         }
         let mut f = opts.open(&self.path).map_err(fail)?;
         // un secret n'est jamais écrit dans le journal
-        let mut line = crate::value::mask(&entry.to_string()).into_owned();
+        // masqué valeur par valeur, avant la mise en JSON : l'échappement
+        // JSON ne cache plus le secret, et les champs du journal eux-mêmes
+        // (action, phase, id…) ne sont jamais masqués (audit, secrets-01/05)
+        let mut entry = entry;
+        mask_values(&mut entry);
+        let mut line = entry.to_string();
         line.push('\n');
         f.write_all(line.as_bytes()).map_err(fail)
     }
@@ -118,6 +123,29 @@ impl Audit {
     /// Inscrit un refus de permission.
     pub fn denied(&self, message: &str) -> Result<()> {
         self.write(json!({"ts": now(), "phase": "denied", "script": self.script, "error": message}))
+    }
+}
+
+/// Masque les secrets dans les textes d'une valeur JSON (pas dans les clés).
+fn mask_values(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            if let std::borrow::Cow::Owned(m) = crate::value::mask(s) {
+                *s = m;
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(mask_values),
+        serde_json::Value::Object(o) => {
+            for (k, val) in o.iter_mut() {
+                if !matches!(
+                    k.as_str(),
+                    "action" | "phase" | "id" | "ts" | "pid" | "status" | "script"
+                ) {
+                    mask_values(val);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
