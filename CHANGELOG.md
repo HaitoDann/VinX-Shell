@@ -42,6 +42,11 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+## 1.0.0-beta.3 — 2026-12-18
+
+**Les 23 failles trouvées par l'audit IA sont corrigées.**
+
+
 - Test de compatibilité 1.x (`tests/compat/`) : 19 scripts dont la sortie est figée.
 - Comparatif de performance VXS / Python / Lua (`bench/comparaison/`).
 - Modèles pour signaler un bug ou une commande bash qui manque (GitHub).
