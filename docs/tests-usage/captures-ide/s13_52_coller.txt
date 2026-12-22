@@ -1,0 +1,24 @@
+ VXS — syn.vxs
+  1
+  2
+  3
+  4   nt la largeur de la fenêtre de ce terminal de quatre-vingts colonnes FIN"
+  5 ●
+
+
+
+
+
+
+
+
+┌ Console — ↓ suite plus bas (molette, PgSuiv) ────────────────────────────────┐
+│▶ exécution de syn.vxs                                                        │
+│erreur de syntaxe : `}` manquant pour fermer le bloc                          │
+│  --> syn.vxs:5:1                                                             │
+│   |                                                                          │
+│   |                                                                          │
+│   | ^                                                                        │
+│VXS ❯                                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ terminé avec le code 1 · début de la sortie affiché : molette ou PgPréc/PgSuiv

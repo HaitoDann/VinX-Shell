@@ -1,0 +1,34 @@
+ VXS — demo.vxs
+  1   # Bienvenue dans VXS !   Appuyez sur F5 : le résultat s'affiche dans la console.
+  2   #   En bas, la console : cliquez dedans (ou F2) et tapez une commande,
+  3   #   par exemple   ls ~ -> first 3   puis Entrée.    F1 : aide, Ctrl-Q : quitter.
+  4   # VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
+  5   # tableaux…┌ Aide — VXS ──────────────────────────────────────────────────────────────┐
+  6              │Script (en haut)                                                          │
+  7   # 1. Les dr│  F5            exécuter (enregistre d'abord)    F6  simuler : rien n'est │
+  8   #    Ni écr│  F7            vérifier                          F8  insérer le bloc need│
+  9   needs {    │  Ctrl-S        enregistrer                       Ctrl-Z / Ctrl-Y  annuler│
+ 10       read  ~│  Échap         arrêter l'exécution               Tab  indenter           │
+ 11   }          │                                                                          │
+ 12              │Console (en bas)                                                          │
+ 13   # 2. ls ren│  Entrée        exécuter la commande tapée        ↑ ↓  commandes précédent│
+ 14   print "Les │  PgPréc/PgSuiv faire défiler                     clear  vider la console │
+ 15   ls ~       │  Chaque commande s'exécute à part : une variable du script n'y existe pas│
+ 16       -> wher│                                                                          │
+ 17       -> sort│Partout                                                                   │
+ 18       -> firs│  F2 ou clic    passer de l'éditeur à la console  molette  faire défiler  │
+ 19       -> sele│  F1            cette aide                        Ctrl-Q  quitter         │
+┌ Console ───────│                                                                          │────────────────┐
+│Console VXS : ta│Marge : ● erreur  ▲ attention ; le message s'affiche dans la barre d'état.│                │
+│F5 exécute le sc│Aide du langage : tapez `help` dans la console (`help ls`, `help needs`…).│                │
+│                │                                                                          │                │
+│                │                       (une touche pour fermer)                           │                │
+│                │                                                                          │                │
+│                │                                                                          │                │
+│                └──────────────────────────────────────────────────────────────────────────┘                │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│VXS ❯                                                                                                       │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ F5 exécuter · F6 simuler · F2 console/éditeur · F1 aide · Ctrl-S enregistrer · Ctrl-Q quitter          L1 C1

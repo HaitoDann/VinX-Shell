@@ -1,0 +1,24 @@
+ VXS — long.vxs ●
+  1 ▲ xprint "début"
+  2   sleep 20s
+  3   print "fin"
+  4
+
+
+
+
+
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).           │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                       │
+│▶ exécution de long.vxs                                                       │
+│début                                                                         │
+│── arrêté ──                                                                  │
+│                                                                              │
+│VXS ❯                                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ ⚠ commande introuvable sur ce système : `xprint` — vouliez-vous dire `print` ?L

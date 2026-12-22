@@ -1,0 +1,30 @@
+ VXS — demo.vxs
+  1   # Bienvenue dans VXS !   Appuyez sur F5 : le résultat s'affiche dans la console.
+  2   #   En bas, la console : cliquez dedans (ou F2) et tapez une commande,
+  3   #   par exemple   ls ~ -> first 3   puis Entrée.    F1 : aide, Ctrl-Q : quitter.
+  4   # VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
+  5   # tableaux…) au lieu de texte à découper. Lisez, lancez, modifiez !
+  6
+  7   # 1. Les droits du script : il peut LIRE votre dossier personnel, rien d'autre.
+  8   #    Ni écrire, ni lancer de programme, ni aller sur Internet.
+  9   needs {
+ 10       read  ~
+ 11   }
+ 12
+ 13   # 2. ls renvoie un vrai tableau : on filtre, trie et choisit les colonnes.
+ 14   print "Les 5 plus gros fichiers de votre dossier personnel :"
+ 15   ls ~
+ 16       -> where .type == "file"
+ 17       -> sort .size --desc
+┌ Console ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).                                                   │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                                                               │
+│▶ vérification du script (F7)                                                                                         │
+│ligne 45:24  erreur  sera refusé : `~/vxs-test.txt` n'est pas couvert par `write` dans needs                          │
+│F8 insère : needs { read ~ write ~/vxs-test.txt }                                                                     │
+│▶ vérification du script (F7)                                                                                         │
+│ligne 45:24  erreur  sera refusé : `~/vxs-test.txt` n'est pas couvert par `write` dans needs                          │
+│F8 insère : needs { read ~ write ~/vxs-test.txt }                                                                     │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ 1 problème(s) : voir la console                                                                                console

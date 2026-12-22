@@ -1,0 +1,30 @@
+ VXS — demo.vxs ●
+  1 i # Bienvenue dans VXS !   Appuyez sur F5 : le résultat s'affiche dans la console.
+  2   #   En bas, la console : cliquez dedans (ou F2) et tapez une commande,
+  3   #   par exemple   ls ~ -> first 3   puis Entrée.    F1 : aide, Ctrl-Q : quitter.
+  4   # VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
+  5   # tableaux…) au lieu de texte à découper. Lisez, lancez, modifiez !
+  6
+  7   # 1. Les droits du script : il peut LIRE votre dossier personnel, rien d'autre.
+  8   #    Ni écrire, ni lancer de programme, ni aller sur Interne
+  9   # 2. ls renvoie un vrai tableau : on filtre, trie et choisit les colonnes.
+ 10   print "Les 5 plus gros fichiers de votre dossier personnel :"
+ 11   ls ~
+ 12       -> where .type == "file"
+ 13       -> sort .size --desc
+ 14       -> first 5
+ 15       -> select .name .size .modified
+ 16       -> print
+ 17
+┌ Console ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).                                                   │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                                                               │
+│▶ vérification du script (F7)                                                                                         │
+│ligne 1:1  info  pas de bloc `needs` : le script a tous les droits, comme en bash (refusé en mode strict)             │
+│F8 insère : needs { read ~ write ~/vxs-test.txt }                                                                     │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ bloc needs inséré                                                                                               L8 C61

@@ -1,0 +1,30 @@
+ VXS — renommer.vxs ●
+  1   # Renomme les photos par date de prise : IMG_0001.jpg -> 2026-06-11_10h01.jpg
+  2   needs {
+  3       write ~/Photos
+  4   }
+  5
+  6   ls ~/Photos
+  7   -> where (.name -> ends-with ".jpg")
+  8   -> each f {
+  9       let nouveau = ($f.modified -> format-date "%Y-%m-%d_%Hh%M")
+ 10       mv $f.path "~/Photos/${nouveau}.jpg"
+ 11       print "$f.name → ${nouveau}.jpg"
+ 12   }
+ 13
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).                                                   │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                                                               │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ F5 exécuter · F6 simuler · F2 console/éditeur · F1 aide · Ctrl-S enregistrer · Ctrl-Q quitter                   L13 C1

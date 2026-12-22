@@ -1,0 +1,30 @@
+ VXS — renommer.vxs
+  1   # Renomme les photos par date de prise : IMG_0001.jpg -> 2026-06-11_10h01.jpg
+  2   needs {
+  3       write ~/Photos
+  4   }
+  5
+  6   ls ~/Photos
+  7   -> where (.name -> ends-with ".jpg")
+  8   -> each f {
+  9       let nouveau = ($f.modified -> format-date "%Y-%m-%d_%Hh%M")
+ 10       mv $f.path "~/Photos/${nouveau}.jpg"
+ 11       print "$f.name → ${nouveau}.jpg"
+ 12   }
+ 13
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│── terminé ──                                                                                                         │
+│VXS ❯ undo                                                                                                            │
+│erreur de commande : commande introuvable : `undo`                                                                    │
+│  --> <-c>:1:1                                                                                                        │
+│   |                                                                                                                  │
+│   | undo                                                                                                             │
+│   | ^^^^                                                                                                             │
+│── terminé avec le code 1 ──                                                                                          │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ terminé avec le code 1                                                                                         console
