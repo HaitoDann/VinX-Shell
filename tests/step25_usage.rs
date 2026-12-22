@@ -167,3 +167,40 @@ fn mode_strict_et_trust_couvrent_c_et_journal() {
     assert_eq!(run_ev["sha256"].as_str().unwrap().len(), 64);
     assert!(run_ev["host"].is_string() && run_ev["user"].is_string());
 }
+
+/// F7 classait en erreur le refus voulu de la démo, et F8 proposait le
+/// droit refusé : un refus dans un `try` est un simple avertissement.
+#[test]
+fn refus_attrape_par_try_n_est_pas_une_erreur() {
+    let d = tempfile::tempdir().unwrap();
+    let src = "needs {\n    read .\n}\ntry {\n    \"x\" -> save ./interdit.txt\n} catch e {\n    print \"bloqué\"\n}\n";
+    std::fs::write(d.path().join("s.vxs"), src).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
+        .args(["check", "s.vxs"])
+        .current_dir(d.path())
+        .env("VXS_LANG", "fr")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{out}");
+    assert!(
+        out.contains("attention") && out.contains("attrapé par try"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("write ./interdit.txt"),
+        "droit refusé proposé : {out}"
+    );
+}
+
+/// Le tutoriel tapé dans le REPL : une ligne qui commence par `->` explique
+/// qu'il faut finir la ligne précédente par `->`.
+#[test]
+fn ligne_commencant_par_fleche_explique_la_suite() {
+    let d = tempfile::tempdir().unwrap();
+    let (ok, _, err) = vxs("-> where .size > 1kb", d.path());
+    assert!(
+        !ok && err.contains("terminez la ligne précédente par `->`"),
+        "{err}"
+    );
+}

@@ -51,11 +51,14 @@ des espaces n'est jamais coupé en deux.
 champ de l'élément courant.
 
 ```vxs
-ls .
-    -> where .size > 1kb
-    -> sort .size --desc
-    -> select .name .size
+ls . ->
+    where .size > 1kb ->
+    sort .size --desc ->
+    select .name .size
 ```
+
+Dans le REPL, une ligne qui se termine par `->` continue à la ligne
+suivante. Dans un script, vous pouvez aussi commencer les lignes par `->`.
 
 `each` transforme chaque élément (`$it` est l'élément) :
 
@@ -139,7 +142,7 @@ pour être sûr que c'est bien le programme (et non une commande VXS) :
 ```text
 # Range les photos de plus d'un mois.
 needs {
-    read  ~/photos
+    write ~/photos
     write ~/archives
 }
 
@@ -152,6 +155,9 @@ def main(dossier: path = ~/photos) {
 
 - `needs` déclare ce que le script a le droit de faire ; tout le reste est
   refusé, par VXS et par le noyau (Landlock, seccomp).
+- Déplacer un fichier, c'est le retirer de son dossier : `mv` demande donc
+  `write` sur le dossier de départ **et** sur celui d'arrivée (`write`
+  permet aussi de lire).
 - `vxs check range.vxs` vérifie le script et propose le bloc `needs`.
 - `vxs --dry-run range.vxs` montre ce qui serait fait, sans rien faire.
 - `vxs undo` annule la dernière exécution (les fichiers passent par une

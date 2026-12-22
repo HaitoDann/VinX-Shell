@@ -3,6 +3,7 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("`->` sans rien avant : dans le REPL, une ligne qui commence par `->` ne continue pas la précédente ; terminez la ligne précédente par `->`, ou tapez le pipeline sur une seule ligne", "`->` with nothing before it: in the REPL, a line starting with `->` does not continue the previous one; end the previous line with `->`, or type the pipeline on one line"),
     ("--require-trust : du code passé avec -c n'est pas approuvé ; passez un fichier", "--require-trust: code passed with -c is not approved; pass a file"),
     ("mode strict : le code passé avec -c doit déclarer ses permissions (needs { … } ou needs all)", "strict mode: code passed with -c must declare its permissions (needs { … } or needs all)"),
     ("mode strict : un script lu sur l'entrée standard n'est pas accepté ; passez un fichier qui déclare needs", "strict mode: a script read from standard input is not accepted; pass a file that declares needs"),

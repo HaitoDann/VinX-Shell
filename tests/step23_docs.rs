@@ -42,8 +42,8 @@ fn script_de_demonstration() {
     // d'écriture est bien montré
     let root = env!("CARGO_MANIFEST_DIR");
     let home = std::env::temp_dir().join(format!("vxs-demo-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("photo.jpg"), vec![0u8; 50_000]).unwrap();
+    std::fs::create_dir_all(home.join("Documents")).unwrap();
+    std::fs::write(home.join("Documents/photo.jpg"), vec![0u8; 50_000]).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
         .arg(format!("{root}/examples/demo.vxs"))
         .env("HOME", &home)
@@ -55,7 +55,7 @@ fn script_de_demonstration() {
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(out.contains("photo.jpg"), "{out}");
-    assert!(out.contains("Bloqué comme prévu"), "{out}");
+    assert!(out.contains("bloquée comme prévu"), "{out}");
     assert!(!home.join("vxs-test.txt").exists());
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -108,7 +108,8 @@ print('STATUT', st)
 "#;
     let home = std::env::temp_dir().join(format!("vxs-ide-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("grosfichier.bin"), vec![0u8; 300_000]).unwrap();
+    std::fs::create_dir_all(home.join("Documents")).unwrap();
+    std::fs::write(home.join("Documents/grosfichier.bin"), vec![0u8; 300_000]).unwrap();
     let demo = home.join("demo.vxs");
     std::fs::copy(
         concat!(env!("CARGO_MANIFEST_DIR"), "/examples/demo.vxs"),

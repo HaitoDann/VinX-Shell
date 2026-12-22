@@ -170,6 +170,8 @@ struct Checker<'a> {
     base: std::path::PathBuf,
     modules: BTreeSet<std::path::PathBuf>,
     in_def: bool,
+    /// Profondeur de `try` : un refus attrapé est voulu (démo, tests de droits).
+    in_try: usize,
     policy: Option<Policy>,
     cwd: &'a Path,
     home: &'a Path,
@@ -293,7 +295,9 @@ impl Checker<'_> {
                 handler,
                 ..
             } => {
+                self.in_try += 1;
                 self.with_scope(&[], |c| c.block(body));
+                self.in_try -= 1;
                 if let Some(h) = handler {
                     let vars: Vec<(&str, bool)> =
                         catch_var.iter().map(|v| (v.as_str(), false)).collect();
@@ -543,6 +547,26 @@ impl Checker<'_> {
             return;
         }
         let path = permissions::expand(raw, self.cwd, self.home);
+        let refused = self.policy.as_ref().is_some_and(|p| {
+            if write {
+                p.check_write(&path).is_err()
+            } else {
+                p.check_read(&path).is_err()
+            }
+        });
+        // un refus dans un `try` est attrapé : signalé, mais ni erreur ni
+        // droit proposé par F8 (retour du testeur IDE)
+        if refused && self.in_try > 0 {
+            let kind = if write { "write" } else { "read" };
+            self.diag(
+                Severity::Warning,
+                format!(
+                    "sera refusé (puis attrapé par try) : `{raw}` n'est pas couvert par `{kind}`"
+                ),
+                span,
+            );
+            return;
+        }
         if write {
             self.writes.insert(raw.to_string());
         } else {
@@ -667,6 +691,7 @@ pub fn check_in(
         base: base.to_path_buf(),
         modules: BTreeSet::new(),
         in_def: false,
+        in_try: 0,
         policy,
         cwd,
         home,

@@ -51,11 +51,14 @@ never split in two.
 of the current element.
 
 ```vxs
-ls .
-    -> where .size > 1kb
-    -> sort .size --desc
-    -> select .name .size
+ls . ->
+    where .size > 1kb ->
+    sort .size --desc ->
+    select .name .size
 ```
+
+In the REPL, a line ending with `->` continues on the next line. In a
+script, you may also start lines with `->`.
 
 `each` transforms each element (`$it` is the element):
 
@@ -139,7 +142,7 @@ be sure it is the program (and not a VXS command):
 ```text
 # Archives photos older than a month.
 needs {
-    read  ~/photos
+    write ~/photos
     write ~/archives
 }
 
@@ -152,6 +155,8 @@ def main(folder: path = ~/photos) {
 
 - `needs` declares what the script may do; everything else is refused, by
   VXS and by the kernel (Landlock, seccomp).
+- Moving a file removes it from its folder: `mv` needs `write` on the
+  source folder **and** on the destination (`write` also allows reading).
 - `vxs check archive.vxs` checks the script and suggests the `needs` block.
 - `vxs --dry-run archive.vxs` shows what would be done, without doing it.
 - `vxs undo` undoes the last run (files go through a trash).

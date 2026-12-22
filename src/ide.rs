@@ -913,8 +913,8 @@ impl App {
     pub fn draw(&mut self, f: &mut Frame) {
         let [title, main, console, status] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Fill(3),
-            Constraint::Fill(2),
+            Constraint::Fill(1),
+            Constraint::Fill(1),
             Constraint::Length(1),
         ])
         .areas(f.area());

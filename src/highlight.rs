@@ -408,7 +408,7 @@ pub fn is_incomplete(src: &str) -> bool {
             _ => {}
         }
     }
-    depth > 0 || src.trim_end().ends_with('|')
+    depth > 0 || src.trim_end().ends_with('|') || src.trim_end().ends_with("->")
 }
 
 #[cfg(test)]

@@ -764,6 +764,10 @@ impl Parser {
                 self.next();
                 self.command(w.clone(), false, tok.span)
             }
+            // REPL : chaque ligne tapée est analysée seule (retour débutant)
+            TokenKind::Pipe if self.pos == 0 || matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semi) => self.err(
+                "`->` sans rien avant : dans le REPL, une ligne qui commence par `->` ne continue pas la précédente ; terminez la ligne précédente par `->`, ou tapez le pipeline sur une seule ligne",
+            ),
             TokenKind::Newline | TokenKind::Eof | TokenKind::Pipe => self.err(format!(
                 "commande ou valeur attendue, trouvé {}",
                 self.describe()
