@@ -360,7 +360,7 @@ needs {
 | `memory 512mb` | mémoire maximale de chaque programme externe (Linux et Windows) |
 | `all` | tous les droits (`needs all`) |
 
-**`needs` est facultatif.** Un petit script sans `needs` fonctionne comme en bash, avec tous les droits ; ses actions restent journalisées et `--dry-run` fonctionne. Dès qu'un script déclare `needs`, il n'a **que** ces droits. Pour VinX OS ou un serveur, le **mode strict** (`VXS_STRICT=1`) refuse tout script sans `needs` ; `needs all` y reste possible, mais il est alors écrit noir sur blanc.
+**`needs` est facultatif.** Un petit script sans `needs` fonctionne comme en bash, avec tous les droits ; ses actions restent journalisées et `--dry-run` fonctionne. Dès qu'un script déclare `needs`, il n'a **que** ces droits. Pour VinX OS ou un serveur, le **mode strict** (`VXS_STRICT=1`) refuse tout script sans `needs`, y compris du code passé avec `vxs -c` ou envoyé sur l'entrée standard (le REPL tapé au clavier reste libre) ; `needs all` y reste possible, mais il est alors écrit noir sur blanc.
 
 L'ancienne forme sur une ligne (`needs: fs.read ~/docs, proc.exec [git], net.none`) reste acceptée.
 

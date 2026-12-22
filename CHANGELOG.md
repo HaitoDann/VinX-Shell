@@ -49,6 +49,8 @@ Retours de quatre testeurs IA (débutant, habitué de bash, admin système, IDE)
 - Le REPL ne se ferme plus après une commande introuvable.
 - Complétion des chemins depuis le dossier de `cd`, noms avec espaces entre guillemets.
 - `ls *.log` (motif) et `ls fichier`.
+- `VXS_STRICT=1` et `--require-trust` s'appliquent aussi à `vxs -c` et à l'entrée standard.
+- Journal d'audit : événement `run` (utilisateur, machine, SHA-256 du script, `needs`), refus du mode strict et de trust journalisés, identifiants uniques.
 
 
 ## 1.0.0-beta.3 — 2026-12-18

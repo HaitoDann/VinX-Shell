@@ -36,6 +36,9 @@
 | 22 | Un nom de fichier contenant des séquences d'échappement pilotait le terminal dans les tableaux. Audit IA | Faible | Caractères de contrôle affichés sous forme visible (`\e`, `\n`) dans les tableaux et records | `audit_entrees_07` |
 | 23 | `vxs convert` traduisait en code actif (`rm` compris) les lignes d'un texte entre guillemets sur plusieurs lignes ou d'un document `<<FIN`. Audit IA | Moyenne | Ces lignes restent en commentaire `# À TRADUIRE` | `audit_entrees_08` |
 | 24 | Une réponse JSON de 40 Mo ou une ligne géante épuisaient la mémoire. Audit IA | Moyenne | JSON décodé jusqu'à 16 Mo, lignes jusqu'à 64 Mo : au-delà, erreur claire | `audit_entrees_09`, `audit_entrees_10` |
+| 25 | `VXS_STRICT=1` et `--require-trust` ne s'appliquaient pas à `vxs -c` (donc `vxs -c "$(cat script)"` contournait tout) ni, pour le mode strict, à l'entrée standard. Testeur d'usage IA (admin) | Haute | Refusés comme un script sans `needs` ou non approuvé ; chaque refus est écrit dans le journal | `mode_strict_et_trust_couvrent_c_et_journal` |
+| 26 | Le journal d'audit ne disait pas qui avait lancé quoi : ni utilisateur, ni machine, ni empreinte du script, ni ses droits, et les refus du mode strict et de trust n'y étaient pas. Testeur d'usage IA (admin) | Moyenne | Un événement `run` au début de chaque exécution (utilisateur, uid, machine, chemin absolu, SHA-256, `needs`), refus journalisés, identifiants uniques | `mode_strict_et_trust_couvrent_c_et_journal` |
+| 27 | `rm $base/cache --recursive` supprimait tout `$base` : une variable collée à un chemin était coupée en deux arguments. Testeur d'usage IA (admin) | Haute | Une variable collée à un mot (`$base/cache`, `./rel/$v`) donne un seul texte, comme entre guillemets | `variable_collee_a_un_chemin_reste_un_seul_argument` |
 
 ## Protections ajoutées (chantier 2)
 
@@ -82,6 +85,7 @@
 - `vxs add` fait confiance au serveur git pour le premier téléchargement : vérifiez la source (le commit et l'empreinte protègent ensuite contre les changements).
 - Les droits affichés par `vxs add` sont déduits du code (chemins et adresses écrits en clair) : un chemin calculé n'apparaît pas. Ce sont de toute façon les `needs` du script principal qui s'appliquent.
 - Un premier audit par trois sessions IA (même modèle) a trouvé 23 failles, toutes corrigées (n° 10 à 24). Un audit par d'autres IA ou par une personne extérieure reste utile avant une diffusion large.
+- Le journal d'audit appartient à l'utilisateur : il peut le modifier, et `VXS_AUDIT_LOG` le déplace. Il sert à savoir ce qu'un script a fait, pas à surveiller un utilisateur qui voudrait cacher ses actions ; un journal système (journald) que l'utilisateur ne peut pas changer est prévu après la 1.0.
 - Une base SQLite ouverte sans droit d'écriture est lue « immuable » : les données encore dans son fichier `-wal` n'apparaissent pas.
 
 ## Audit externe

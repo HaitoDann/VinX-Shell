@@ -31,6 +31,21 @@ pub fn default_path() -> Option<PathBuf> {
     Some(crate::platform::state_dir()?.join("audit.log"))
 }
 
+fn user() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "?".into())
+}
+
+fn uid() -> Option<u32> {
+    #[cfg(unix)]
+    // SAFETY: getuid ne peut pas échouer.
+    return Some(unsafe { libc::getuid() });
+    #[cfg(not(unix))]
+    None
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -39,12 +54,33 @@ fn now() -> f64 {
 
 impl Audit {
     pub fn new(path: PathBuf, script: impl Into<String>) -> Self {
+        // identifiants uniques même si le système réutilise un pid
+        let run = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_micros() as u64 & 0xff_ffff);
         Audit {
             path,
             script: script.into(),
             counter: 0,
-            tag: String::new(),
+            tag: format!("{run:x}."),
         }
+    }
+
+    /// Début d'une exécution : qui, où, quoi (empreinte du code) et avec
+    /// quels droits.
+    pub fn run_started(&self, code: &[u8], needs: Option<&str>) -> Result<()> {
+        use sha2::Digest;
+        let sha = format!("{:x}", sha2::Sha256::digest(code));
+        let script = std::fs::canonicalize(&self.script).map_or_else(
+            |_| self.script.clone(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+        self.write(json!({
+            "ts": now(), "phase": "run", "script": script, "sha256": sha,
+            "needs": needs.unwrap_or("(aucun : tous les droits)"),
+            "user": user(), "uid": uid(), "host": crate::prompt::hostname(),
+            "pid": std::process::id(),
+        }))
     }
 
     /// Copie pour une tâche parallèle, avec ses propres identifiants.
@@ -139,7 +175,17 @@ fn mask_values(v: &mut serde_json::Value) {
             for (k, val) in o.iter_mut() {
                 if !matches!(
                     k.as_str(),
-                    "action" | "phase" | "id" | "ts" | "pid" | "status" | "script"
+                    "action"
+                        | "phase"
+                        | "id"
+                        | "ts"
+                        | "pid"
+                        | "status"
+                        | "script"
+                        | "sha256"
+                        | "user"
+                        | "uid"
+                        | "host"
                 ) {
                     mask_values(val);
                 }

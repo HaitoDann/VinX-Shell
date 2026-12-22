@@ -106,7 +106,7 @@ pub fn color_enabled() -> bool {
     std::env::var_os("NO_COLOR").is_none() && std::env::var("TERM").map_or(true, |t| t != "dumb")
 }
 
-fn hostname() -> String {
+pub fn hostname() -> String {
     for f in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
         if let Ok(h) = std::fs::read_to_string(f) {
             let h = h.trim();

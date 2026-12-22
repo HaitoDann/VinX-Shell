@@ -67,10 +67,10 @@ fn operateurs_de_bash_refuses_avec_l_equivalent() {
 #[test]
 fn ls_accepte_un_motif_et_un_fichier() {
     let d = tempfile::tempdir().unwrap();
-    for f in ["a.log", "b.log", "c.txt"] {
+    for f in ["a.jpg", "b.jpg", "c.txt"] {
         std::fs::write(d.path().join(f), "x").unwrap();
     }
-    let (ok, out, err) = vxs("ls *.log -> length", d.path());
+    let (ok, out, err) = vxs("ls *.jpg -> length", d.path());
     assert!(ok, "{err}");
     assert_eq!(out.trim(), "2");
     let (_, out, _) = vxs("ls ./?.txt -> length", d.path());
@@ -123,4 +123,47 @@ print(re.sub(rb'\x1b\[[0-9;:?]*[a-zA-Z]', b'', out).decode(errors='replace'))
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.contains("introuvable"), "{out}");
     assert!(out.contains("ENCORE-LA"), "REPL fermé :\n{out}");
+}
+
+/// `VXS_STRICT=1 vxs -c …` et `… | vxs` contournaient le mode strict ; les
+/// refus n'étaient pas journalisés.
+#[test]
+fn mode_strict_et_trust_couvrent_c_et_journal() {
+    let d = tempfile::tempdir().unwrap();
+    let log = d.path().join("audit.log");
+    let run = |args: &[&str], strict: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_vxs"));
+        c.args(args)
+            .current_dir(d.path())
+            .env("VXS_LANG", "fr")
+            .env("VXS_AUDIT_LOG", &log)
+            .env("HOME", d.path())
+            .env("XDG_STATE_HOME", d.path().join("state"));
+        if strict {
+            c.env("VXS_STRICT", "1");
+        }
+        c.output().unwrap()
+    };
+    assert!(!run(&["-c", "print 1"], true).status.success());
+    assert!(run(&["-c", "needs all\nprint 1"], true).status.success());
+    assert!(!run(&["--require-trust", "-c", "print 1"], false)
+        .status
+        .success());
+    let journal = std::fs::read_to_string(&log).unwrap();
+    let lignes: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        lignes.iter().filter(|e| e["phase"] == "denied").count(),
+        2,
+        "{journal}"
+    );
+    let run_ev = lignes
+        .iter()
+        .find(|e| e["phase"] == "run")
+        .expect("événement run");
+    assert_eq!(run_ev["needs"], "all");
+    assert_eq!(run_ev["sha256"].as_str().unwrap().len(), 64);
+    assert!(run_ev["host"].is_string() && run_ev["user"].is_string());
 }

@@ -3,6 +3,9 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("--require-trust : du code passé avec -c n'est pas approuvé ; passez un fichier", "--require-trust: code passed with -c is not approved; pass a file"),
+    ("mode strict : le code passé avec -c doit déclarer ses permissions (needs { … } ou needs all)", "strict mode: code passed with -c must declare its permissions (needs { … } or needs all)"),
+    ("mode strict : un script lu sur l'entrée standard n'est pas accepté ; passez un fichier qui déclare needs", "strict mode: a script read from standard input is not accepted; pass a file that declares needs"),
     ("`{}` n'existe pas en VXS : {}", "`{}` does not exist in VXS: {}"),
     ("une erreur arrête déjà le script ; enchaînez avec `;` ou un retour à la ligne", "an error already stops the script; chain with `;` or a new line"),
     ("utilisez `try { … } catch { … }` pour réagir à une erreur", "use `try { … } catch { … }` to react to an error"),

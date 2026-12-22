@@ -191,14 +191,18 @@ impl Interpreter {
         let (needs, body) = permissions::extract_needs(src);
         match (needs, mode) {
             (Some((n, span)), _) => {
-                let caps = permissions::parse_needs(&n, &self.cwd, &self.home).map_err(|e| e.with_span(span))?;
+                let caps = permissions::parse_needs(&n, &self.cwd, &self.home)
+                    .map_err(|e| e.with_span(span))?;
                 self.policy = Policy::from_caps(caps);
             }
             (None, Mode::Script) if self.strict => {
+                if let Some(a) = &self.audit {
+                    let _ = a.denied("mode strict : script sans needs refusé");
+                }
                 return Err(VxsError::new(
                     ErrorKind::Permission,
                     "mode strict : ce script doit déclarer ses permissions en tête (needs { … } ou needs all)",
-                ))
+                ));
             }
             (None, Mode::Script) => self.policy = Policy::unrestricted(),
             (None, Mode::Interactive) => {}

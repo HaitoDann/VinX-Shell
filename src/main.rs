@@ -263,12 +263,32 @@ fn real_main() -> ExitCode {
     }
 
     let (src, name, mode) = match (code, file) {
-        (Some(c), _) => (c, "<-c>".to_string(), Mode::Interactive),
+        (Some(c), _) => {
+            // `vxs -c` n'échappe ni au mode strict ni à --require-trust
+            // (retour du testeur admin : `vxs -c "$(cat script)"`)
+            let refus = if require_trust {
+                Some("--require-trust : du code passé avec -c n'est pas approuvé ; passez un fichier")
+            } else if it.strict && vxs::permissions::extract_needs(&c).0.is_none() {
+                Some("mode strict : le code passé avec -c doit déclarer ses permissions (needs { … } ou needs all)")
+            } else {
+                None
+            };
+            if let Some(msg) = refus {
+                if let Some(a) = &it.audit {
+                    let _ = a.denied(msg);
+                }
+                return fail(msg);
+            }
+            (c, "<-c>".to_string(), Mode::Interactive)
+        }
         (None, Some(f)) => match std::fs::read(&f) {
             Ok(bytes) => {
                 let verified = Store::open_default()
                     .and_then(|st| st.verify(Path::new(&f), &bytes, require_trust));
                 if let Err(e) = verified {
+                    if let Some(a) = &it.audit {
+                        let _ = a.denied(&e.message);
+                    }
                     eprintln!("{e}");
                     return ExitCode::FAILURE;
                 }
@@ -295,7 +315,18 @@ fn real_main() -> ExitCode {
         (None, None) => {
             // un script envoyé par l'entrée standard n'a pas été approuvé
             // (audit, secrets-11)
-            if require_trust && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            let piped = !std::io::IsTerminal::is_terminal(&std::io::stdin());
+            if piped && it.strict && !require_trust {
+                let msg = "mode strict : un script lu sur l'entrée standard n'est pas accepté ; passez un fichier qui déclare needs";
+                if let Some(a) = &it.audit {
+                    let _ = a.denied(msg);
+                }
+                return fail(msg);
+            }
+            if require_trust && piped {
+                if let Some(a) = &it.audit {
+                    let _ = a.denied("--require-trust : entrée standard refusée");
+                }
                 return fail(
                     "--require-trust : un script lu sur l'entrée standard n'est pas approuvé ; passez un fichier",
                 );
@@ -303,6 +334,10 @@ fn real_main() -> ExitCode {
             return repl(it, no_config);
         }
     };
+    if let Some(a) = &it.audit {
+        let needs = vxs::permissions::extract_needs(&src).0.map(|(n, _)| n);
+        let _ = a.run_started(src.as_bytes(), needs.as_deref());
+    }
     match it.run_source(&src, mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => exit_code(&e),
