@@ -591,6 +591,23 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `while` : à part, pour garder petite la pile de `stmt` (récursion
+    /// profonde des blocs imbriqués).
+    #[inline(never)]
+    fn run_while(&mut self, cond: &Expr, body: &[Stmt]) -> Result<()> {
+        loop {
+            self.checkpoint()?;
+            if !self.condition(cond, None)? {
+                return Ok(());
+            }
+            match self.scoped(body) {
+                Err(e) if e.kind == ErrorKind::Break => return Ok(()),
+                Err(e) if e.kind == ErrorKind::Continue => {}
+                r => r?,
+            }
+        }
+    }
+
     pub fn run(&mut self, program: &Program) -> Result<()> {
         match self.block(&program.stmts) {
             Err(e) if e.kind == ErrorKind::Return => Err(VxsError {
@@ -788,21 +805,9 @@ impl Interpreter {
                 self.functions.insert(f.name.clone(), f.clone());
             }
             Stmt::Use { path, span } => self.use_module(path, *span)?,
-            Stmt::While { cond, body, .. } => loop {
-                self.checkpoint()?;
-                if !self.condition(cond, None)? {
-                    break;
-                }
-                match self.scoped(body) {
-                    Err(e) if e.kind == ErrorKind::Break => break,
-                    Err(e) if e.kind == ErrorKind::Continue => {}
-                    r => r?,
-                }
-            },
-            Stmt::Break { span } => return Err(VxsError::at(ErrorKind::Break, "break", *span)),
-            Stmt::Continue { span } => {
-                return Err(VxsError::at(ErrorKind::Continue, "continue", *span))
-            }
+            Stmt::While { cond, body, .. } => self.run_while(cond, body)?,
+            Stmt::Break { span } => return Err(loop_control(ErrorKind::Break, *span)),
+            Stmt::Continue { span } => return Err(loop_control(ErrorKind::Continue, *span)),
             Stmt::Return { value, span } => {
                 let v = match value {
                     Some(p) => self.pipeline(p, true)?,
@@ -2595,4 +2600,11 @@ fn taint(v: Value) -> Value {
         Value::List(items) => Value::List(items.into_iter().map(taint).collect()),
         other => other,
     }
+}
+
+/// Erreur interne qui porte `break` ou `continue` jusqu'à la boucle.
+#[cold]
+#[inline(never)]
+fn loop_control(kind: ErrorKind, span: Span) -> VxsError {
+    VxsError::at(kind, kind.label(), span)
 }

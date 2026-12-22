@@ -620,26 +620,8 @@ impl Parser {
                 span: start.to(Span::new(end, end)),
             });
         }
-        if self.is_word("while") {
-            self.next();
-            let cond = self.expr()?;
-            let body = self.block()?;
-            return Ok(Stmt::While {
-                cond,
-                body,
-                span: start.to(Span::new(self.prev_end(), self.prev_end())),
-            });
-        }
-        for kw in ["break", "continue"] {
-            if self.is_word(kw) {
-                self.next();
-                let span = start.to(Span::new(self.prev_end(), self.prev_end()));
-                return Ok(if kw == "break" {
-                    Stmt::Break { span }
-                } else {
-                    Stmt::Continue { span }
-                });
-            }
+        if self.is_word("while") || self.is_word("break") || self.is_word("continue") {
+            return self.loop_stmt(start);
         }
         if self.is_word("for") {
             self.next();
@@ -795,6 +777,30 @@ impl Parser {
             )),
             _ => Ok(Element::Expr(self.expr()?)),
         }
+    }
+
+    /// `while`, `break`, `continue` : à part, pour garder petite la pile de
+    /// l'analyse des instructions (blocs très imbriqués).
+    #[inline(never)]
+    fn loop_stmt(&mut self, start: Span) -> Result<Stmt> {
+        if self.is_word("while") {
+            self.next();
+            let cond = self.expr()?;
+            let body = self.block()?;
+            return Ok(Stmt::While {
+                cond,
+                body,
+                span: start.to(Span::new(self.prev_end(), self.prev_end())),
+            });
+        }
+        let brk = self.is_word("break");
+        self.next();
+        let span = start.to(Span::new(self.prev_end(), self.prev_end()));
+        Ok(if brk {
+            Stmt::Break { span }
+        } else {
+            Stmt::Continue { span }
+        })
     }
 
     fn command(&mut self, name: String, external: bool, start: Span) -> Result<Element> {
