@@ -3,6 +3,15 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("`{}` n'existe pas en VXS : {}", "`{}` does not exist in VXS: {}"),
+    ("une erreur arrête déjà le script ; enchaînez avec `;` ou un retour à la ligne", "an error already stops the script; chain with `;` or a new line"),
+    ("utilisez `try { … } catch { … }` pour réagir à une erreur", "use `try { … } catch { … }` to react to an error"),
+    ("pour un programme long, Ctrl-Z puis `bg` le passe en arrière-plan", "for a long program, Ctrl-Z then `bg` sends it to the background"),
+    ("le pipeline s'écrit `->`", "the pipeline is written `->`"),
+    ("lisez un fichier avec `open fichier`", "read a file with `open file`"),
+    ("ajoutez à un fichier avec `-> save fichier --append`", "append to a file with `-> save file --append`"),
+    ("écrivez dans un fichier avec `-> save fichier`", "write to a file with `-> save file`"),
+    ("les erreurs se gèrent avec `try { … } catch { … }`", "errors are handled with `try { … } catch { … }`"),
     ("réponse JSON trop grosse pour être décodée ({} Mo, limite 16 Mo)", "JSON response too large to decode ({} MB, limit 16 MB)"),
     ("ligne de plus de 64 Mo", "line longer than 64 MB"),
     ("{} est un lien symbolique : refusé", "{} is a symbolic link: refused"),

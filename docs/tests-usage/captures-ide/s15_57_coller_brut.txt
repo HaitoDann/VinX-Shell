@@ -1,0 +1,24 @@
+ VXS — paste.vxs ●
+  1   print 0
+  2   for j in [3] {
+  3           print $j
+  4       }
+  5
+
+
+
+
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).           │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│VXS ❯                                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ F5 exécuter · F6 simuler · F2 console/éditeur · F1 aide · Ctrl-S enregistrer ·

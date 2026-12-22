@@ -1,0 +1,30 @@
+ VXS — demo.vxs
+ 13   # 2. ls renvoie un vrai tableau : on filtre, trie et choisit les colonnes.
+ 14   print "Les 5 plus gros fichiers de votre dossier personnel :"
+ 15   ls ~/Photos
+ 16       -> where .type == "file"
+ 17       -> sort .size --desc
+ 18       -> first 5
+ 19       -> select .name .size .modified
+ 20       -> print
+ 21
+ 22   # 3. Les tailles et les dates se calculent directement.
+ 23   let fichiers = (ls ~ -> where .type == "file")
+ 24   let total = ($fichiers -> sum .size)
+ 25   let recents = ($fichiers -> where .modified > now - 7d -> length)
+ 26   print ""
+ 27   let moyenne = $total / ($fichiers -> length)
+ 28   print "Taille moyenne : $moyenne"
+ 29 ● print "Plus grosse : $plus_gros.name"
+┌ Console — ↓ suite plus bas (molette, PgSuiv) ────────────────────────────────────────────────────────────────────────┐
+│▶ exécution de demo.vxs                                                                                               │
+│Les 5 plus gros fichiers de votre dossier personnel :                                                                 │
+│name          size      modified                                                                                      │
+│────────────  ────────  ────────────────                                                                              │
+│IMG_0004.jpg  600.0 kB  2026-09-14 10:04                                                                              │
+│IMG_0003.jpg  450.0 kB  2026-08-13 10:03                                                                              │
+│IMG_0002.jpg  300.0 kB  2026-07-12 10:02                                                                              │
+│IMG_0001.jpg  150.0 kB  2026-06-11 10:01                                                                              │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ⚠ variable `$plus_gros` inconnue                                                                               L29 C38

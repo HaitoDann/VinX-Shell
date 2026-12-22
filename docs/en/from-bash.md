@@ -37,6 +37,10 @@ review.
 | `$1`, `$@` | `def main(a: string) { … }` or `$args` |
 | `function f() { … }` | `def f(x: int) { … }` |
 | `ls -la` | `ls . --all` |
+| `ls *.log` | `ls *.log` (pattern on the last path element) |
+| `a && b` | `a` then `b` on the next line (or `a; b`): an error already stops the script |
+| `a \|\| b` | `try { a } catch { b }` |
+| `cmd > f`, `2>/dev/null` | `cmd -> save f`; `try { … } catch { … }` |
 | `find . -name "*.log"` | `ls . --recursive -> where (.name -> ends-with ".log")` |
 | `du -sh folder` | `ls folder --recursive -> sum .size` |
 | `wc -l f` | `open f -> lines -> length` |

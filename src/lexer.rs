@@ -145,6 +145,14 @@ impl<'a> Lexer<'a> {
         };
         match c {
             '\n' => simple(TokenKind::Newline),
+            // `||` de bash : un mot, refusé avec l'équivalent VXS
+            '|' if self.peek() == Some('|') => {
+                self.bump();
+                Ok(Some(Token {
+                    kind: TokenKind::Word("||".into()),
+                    span: Span::new(start, self.pos),
+                }))
+            }
             '|' => simple(TokenKind::Pipe),
             // `->` : flèche de pipeline (équivalent de `|`)
             '-' if self.peek() == Some('>')
@@ -208,6 +216,16 @@ impl<'a> Lexer<'a> {
                 }
                 let name = self.ident();
                 let path = self.field_path();
+                // `$base/cache` : un seul argument, jamais deux (le texte
+                // n'est jamais redécoupé)
+                if self.peek() == Some('/') {
+                    let first = StrPart::Var {
+                        name,
+                        path,
+                        span: Span::new(start, self.pos),
+                    };
+                    return Ok(Some(self.glued(start, vec![first], String::new())));
+                }
                 Ok(Some(Token {
                     kind: TokenKind::Var { name, path },
                     span: Span::new(start, self.pos),
@@ -215,6 +233,11 @@ impl<'a> Lexer<'a> {
             }
             _ => {
                 while self.peek().is_some_and(|c| !is_delim(c)) {
+                    if self.peek() == Some('$') && self.peek2().is_some_and(is_ident_start) {
+                        // `./release/$v` : la variable est remplacée
+                        let lit = self.src[start..self.pos].to_string();
+                        return Ok(Some(self.glued(start, Vec::new(), lit)));
+                    }
                     self.bump();
                 }
                 let w = self.src[start..self.pos].to_string();
@@ -223,6 +246,37 @@ impl<'a> Lexer<'a> {
                     span: Span::new(start, self.pos),
                 }))
             }
+        }
+    }
+
+    /// Mot nu collé à des variables (`$base/cache`, `./rel/$v`) : un texte
+    /// avec ses variables remplacées, comme `"$base/cache"`.
+    fn glued(&mut self, start: usize, mut parts: Vec<StrPart>, mut lit: String) -> Token {
+        while let Some(c) = self.peek().filter(|c| !is_delim(*c)) {
+            if c == '$' && self.peek2().is_some_and(is_ident_start) {
+                let vstart = self.pos;
+                self.bump();
+                let name = self.ident();
+                let path = self.field_path();
+                if !lit.is_empty() {
+                    parts.push(StrPart::Lit(std::mem::take(&mut lit)));
+                }
+                parts.push(StrPart::Var {
+                    name,
+                    path,
+                    span: Span::new(vstart, self.pos),
+                });
+            } else {
+                lit.push(c);
+                self.bump();
+            }
+        }
+        if !lit.is_empty() {
+            parts.push(StrPart::Lit(lit));
+        }
+        Token {
+            kind: TokenKind::Str(parts),
+            span: Span::new(start, self.pos),
         }
     }
 

@@ -5,7 +5,7 @@
 pub const DESC: &[(&str, &str)] = &[
     ("each", "Runs the block for each element ($it, or the chosen name); returns the list of results. With --parallel, n elements are processed at the same time (default: one per core); output and results stay in order, the first error stops everything, and outer variables cannot be modified."),
     ("print", "Prints its arguments separated by a space; without arguments, prints the pipeline input."),
-    ("ls", "Lists a folder: a list of records {name, type, size, modified, path}; modified is a date (local time). --all includes hidden files; --recursive walks subfolders (name becomes the relative path, links are not followed)."),
+    ("ls", "Lists a folder: a list of records {name, type, size, modified, path}; modified is a date (local time). --all includes hidden files; --recursive walks subfolders (name becomes the relative path, links are not followed). A pattern (`*.jpg`, `report-?.txt`) filters the folder; a file gives its own row."),
     ("history", "The structured REPL history: a list of {date, command, dir, duration, status} (status 0 = success). n: the last n; --here: those run in this folder; --failed: those that failed. Secrets are masked."),
     ("jobs", "REPL jobs suspended with Ctrl-Z or left in the background: a list of {id, state, command, pid}. Linux only (the Windows console cannot suspend a program)."),
     ("fg", "Brings job n (the last one by default) back to the foreground: VXS waits for it to finish, Ctrl-Z suspends it again."),

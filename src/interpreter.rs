@@ -1615,7 +1615,15 @@ impl Interpreter {
         &self,
         cmd: &mut std::process::Command,
     ) -> std::io::Result<std::process::Child> {
-        let mut child = cmd.spawn()?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                // l'enfant a pu prendre le terminal avant d'échouer (commande
+                // introuvable) : VXS le reprend, sinon le REPL se fermait
+                crate::jobs::take_terminal();
+                return Err(e);
+            }
+        };
         if self.sandbox {
             if let Err(e) = sandbox::after_spawn(&child, &self.policy) {
                 let _ = child.kill();

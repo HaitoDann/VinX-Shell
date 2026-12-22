@@ -1,0 +1,24 @@
+ VXS — long.vxs ●
+  1   print "début" # commentaire
+  2   sleep 20s
+  3   print "fin"
+  4
+
+
+
+
+
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).           │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│VXS ❯                                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ modifications non enregistrées : Ctrl-Q à nouveau pour quitter sans enregistrer

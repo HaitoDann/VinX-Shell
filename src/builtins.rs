@@ -184,15 +184,43 @@ fn clear(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> 
 fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, flags) = split("ls", args, &["all", "recursive"])?;
     max_args("ls", &vals, 1)?;
-    let dir = match vals.first() {
+    let mut dir = match vals.first() {
         Some((v, s)) => to_path(it, v, *s)?,
         None => it.cwd.clone(),
     };
+    // `ls *.jpg`, `ls ~/logs/app-?.log` : motif sur le dernier élément
+    let pattern = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| n.contains(['*', '?']));
+    if pattern.is_some() {
+        dir.pop();
+    }
     it.check_read(&dir)?;
     let all = flags.iter().any(|f| f == "all");
     let recursive = flags.iter().any(|f| f == "recursive");
     let mut rows = Vec::new();
+    // `ls fichier` : la ligne de ce fichier
+    if pattern.is_none() && dir.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        let meta = dir
+            .symlink_metadata()
+            .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display())))?;
+        let name = dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        return Ok(Value::List(vec![ls_row(name, &meta, dir)]));
+    }
     list_dir(it, &dir, "", all, recursive, &mut rows)?;
+    if let Some(pat) = &pattern {
+        rows.retain(|r| {
+            let name = match r.get("name") {
+                Ok(Value::String(n)) => n,
+                _ => return false,
+            };
+            let base = name.rsplit('/').next().unwrap_or(&name);
+            wildcard(pat, base)
+        });
+    }
     rows.sort_by(|a, b| {
         a.get("name")
             .unwrap()
@@ -200,6 +228,29 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             .unwrap()
     });
     Ok(Value::List(rows))
+}
+
+/// Motif de fichiers : `*` (n'importe quelle suite), `?` (un caractère).
+pub(crate) fn wildcard(pat: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pat.chars().collect(), name.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == n[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
 }
 
 /// Une ligne de `ls` : {name, type, size, modified, path}.

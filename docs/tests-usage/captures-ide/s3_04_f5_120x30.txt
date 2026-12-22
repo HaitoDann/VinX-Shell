@@ -1,0 +1,30 @@
+ VXS — demo.vxs
+  1   # Bienvenue dans VXS !   Appuyez sur F5 : le résultat s'affiche dans la console.
+  2   #   En bas, la console : cliquez dedans (ou F2) et tapez une commande,
+  3   #   par exemple   ls ~ -> first 3   puis Entrée.    F1 : aide, Ctrl-Q : quitter.
+  4   # VXS est un shell où les commandes échangent des VALEURS (tailles, dates,
+  5   # tableaux…) au lieu de texte à découper. Lisez, lancez, modifiez !
+  6
+  7   # 1. Les droits du script : il peut LIRE votre dossier personnel, rien d'autre.
+  8   #    Ni écrire, ni lancer de programme, ni aller sur Internet.
+  9   needs {
+ 10       read  ~
+ 11   }
+ 12
+ 13   # 2. ls renvoie un vrai tableau : on filtre, trie et choisit les colonnes.
+ 14   print "Les 5 plus gros fichiers de votre dossier personnel :"
+ 15   ls ~
+ 16       -> where .type == "file"
+ 17       -> sort .size --desc
+┌ Console — ↓ suite plus bas (molette, PgSuiv) ────────────────────────────────────────────────────────────────────────┐
+│▶ exécution de demo.vxs                                                                                               │
+│Les 5 plus gros fichiers de votre dossier personnel :                                                                 │
+│name                size      modified                                                                                │
+│──────────────────  ────────  ────────────────                                                                        │
+│sauvegarde.zip      2.0 MB    2025-03-01 00:00                                                                        │
+│video_vacances.mp4  300.0 kB  2026-12-22 14:18                                                                        │
+│notes.txt           80.0 kB   2026-12-22 14:18                                                                        │
+│demo.vxs            2.0 kB    2026-12-22 14:18                                                                        │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ terminé · début de la sortie affiché : molette ou PgPréc/PgSuiv pour défiler                                     L1 C1

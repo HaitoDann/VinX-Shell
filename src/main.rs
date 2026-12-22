@@ -7,7 +7,7 @@ macro_rules! eprintln { ($($t:tt)*) => { ::std::eprintln!("{}", vxs::i18n::tr(&f
 macro_rules! print { ($($t:tt)*) => { ::std::print!("{}", vxs::i18n::tr(&format!($($t)*))) } }
 macro_rules! eprint { ($($t:tt)*) => { ::std::eprint!("{}", vxs::i18n::tr(&format!($($t)*))) } }
 
-use rustyline::completion::{Completer, FilenameCompleter, Pair};
+use rustyline::completion::{Completer, Pair};
 use rustyline::highlight::Highlighter;
 use rustyline::hint::Hinter;
 use rustyline::history::DefaultHistory;
@@ -776,7 +776,6 @@ fn cmd_trusted() -> ExitCode {
 }
 
 struct VxsHelper {
-    files: FilenameCompleter,
     functions: Vec<String>,
     vars: Vec<String>,
     /// Champs des variables (`$var.` + Tab) et dossier courant (en-têtes CSV).
@@ -892,8 +891,55 @@ impl Completer for VxsHelper {
                     .collect(),
             ));
         }
-        self.files.complete(line, pos, ctx)
+        let _ = ctx;
+        Ok((start, file_candidates(word, &self.cwd)))
     }
+}
+
+/// Chemins qui complètent `word`, cherchés depuis le dossier courant de VXS
+/// (celui de `cd`, pas celui du lancement). Un nom avec des espaces est mis
+/// entre guillemets, la seule forme que VXS accepte.
+fn file_candidates(word: &str, cwd: &std::path::Path) -> Vec<Pair> {
+    let quoted = word.starts_with('"');
+    let w = word.trim_matches('"');
+    let (dir_part, prefix) = match w.rfind(['/', std::path::MAIN_SEPARATOR]) {
+        Some(i) => (&w[..=i], &w[i + 1..]),
+        None => ("", w),
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let dir = if dir_part.is_empty() {
+        cwd.to_path_buf()
+    } else {
+        vxs::permissions::expand(dir_part, cwd, &home)
+    };
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Pair> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.')) {
+                return None;
+            }
+            let is_dir = e.path().is_dir();
+            let path = format!("{dir_part}{name}{}", if is_dir { "/" } else { "" });
+            let replacement = if quoted || path.contains([' ', '\'', '"', '$', '#']) {
+                format!("\"{}\"", path.trim_start_matches('"'))
+            } else {
+                path
+            };
+            Some(Pair {
+                display: format!("{name}{}", if is_dir { "/" } else { "" }),
+                replacement,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.display.cmp(&b.display));
+    out
 }
 impl Hinter for VxsHelper {
     type Hint = String;
@@ -946,7 +992,6 @@ fn repl(mut it: Interpreter, no_config: bool) -> ExitCode {
         }
     };
     rl.set_helper(Some(VxsHelper {
-        files: FilenameCompleter::new(),
         vars: Vec::new(),
         functions: vec![],
         var_fields: Default::default(),

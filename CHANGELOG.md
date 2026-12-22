@@ -42,6 +42,15 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+Retours de quatre testeurs IA (débutant, habitué de bash, admin système, IDE), rapports dans `docs/tests-usage/` :
+
+- **Corrigé (dangereux)** : `$base/cache` était coupé en deux arguments (`rm $base/cache --recursive` supprimait tout `$base`) ; `./release/$v` gardait `$v` tel quel. Une variable collée à un chemin donne maintenant un seul chemin.
+- `&&`, `||`, `>`, `2>/dev/null`, `&` écrits comme en bash donnent une erreur avec l'équivalent VXS, au lieu de devenir des arguments.
+- Le REPL ne se ferme plus après une commande introuvable.
+- Complétion des chemins depuis le dossier de `cd`, noms avec espaces entre guillemets.
+- `ls *.log` (motif) et `ls fichier`.
+
+
 ## 1.0.0-beta.3 — 2026-12-18
 
 **Les 23 failles trouvées par l'audit IA sont corrigées.**

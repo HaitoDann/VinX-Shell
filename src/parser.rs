@@ -120,6 +120,23 @@ fn concat_parts(parts: Vec<StrPart>) -> Result<Vec<Expr>> {
     Ok(out)
 }
 
+/// Opérateur de bash écrit comme argument, avec l'équivalent VXS.
+fn bash_operator(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "&&" => "une erreur arrête déjà le script ; enchaînez avec `;` ou un retour à la ligne",
+        "||" => "utilisez `try { … } catch { … }` pour réagir à une erreur",
+        "&" => "pour un programme long, Ctrl-Z puis `bg` le passe en arrière-plan",
+        "|" => "le pipeline s'écrit `->`",
+        "<" | "<<" | "<<<" => "lisez un fichier avec `open fichier`",
+        _ if w.starts_with(">>") => "ajoutez à un fichier avec `-> save fichier --append`",
+        _ if w.starts_with('>') || w.starts_with("&>") => {
+            "écrivez dans un fichier avec `-> save fichier`"
+        }
+        _ if w.starts_with("2>") => "les erreurs se gèrent avec `try { … } catch { … }`",
+        _ => return None,
+    })
+}
+
 /// Interprète un mot nu comme littéral typé.
 pub fn classify_word(w: &str) -> Literal {
     match w {
@@ -807,6 +824,18 @@ impl Parser {
                         ExprKind::Field(w[1..].to_string()),
                         tok.span,
                     )));
+                }
+                // `&&`, `>`, `2>/dev/null`… de bash ne deviennent jamais des
+                // arguments en silence (`mkdir a && cd a` créait `&&` et `cd`)
+                TokenKind::Word(w) if bash_operator(w).is_some() => {
+                    return Err(VxsError::at(
+                        ErrorKind::Syntax,
+                        format!(
+                            "`{w}` n'existe pas en VXS : {}",
+                            bash_operator(w).unwrap_or("")
+                        ),
+                        tok.span,
+                    ));
                 }
                 TokenKind::Word(w) => {
                     self.next();

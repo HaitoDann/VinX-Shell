@@ -36,6 +36,10 @@ marque `# À TRADUIRE` et `# DANGER` ce qu'il faut revoir à la main.
 | `$1`, `$@` | `def main(a: string) { … }` ou `$args` |
 | `function f() { … }` | `def f(x: int) { … }` |
 | `ls -la` | `ls . --all` |
+| `ls *.log` | `ls *.log` (motif sur le dernier élément du chemin) |
+| `a && b` | `a` puis `b` sur la ligne suivante (ou `a; b`) : une erreur arrête déjà le script |
+| `a \|\| b` | `try { a } catch { b }` |
+| `cmd > f`, `2>/dev/null` | `cmd -> save f` ; `try { … } catch { … }` |
 | `find . -name "*.log"` | `ls . --recursive -> where (.name -> ends-with ".log")` |
 | `du -sh dossier` | `ls dossier --recursive -> sum .size` |
 | `wc -l f` | `open f -> lines -> length` |

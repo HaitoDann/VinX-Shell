@@ -1,0 +1,24 @@
+ VXS — (nouveau script) ●
+  1 ● print 1# Nouveau script VXS — F1 pour l'aide
+  2   print "Bonjour"
+  3
+
+
+
+
+
+
+
+
+
+
+┌ Console ─────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).           │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│VXS ❯                                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ Enregistrer sous : ▏ (Entrée valider, Échap annuler)                     L1 C8

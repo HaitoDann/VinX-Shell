@@ -1,0 +1,126 @@
+//! Retours des testeurs d'usage (débutant, bash, admin, IDE) : chaque
+//! problème bloquant corrigé garde ici son test.
+
+use std::process::Command;
+
+fn vxs(code: &str, dir: &std::path::Path) -> (bool, String, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
+        .args(["-c", code])
+        .current_dir(dir)
+        .env("VXS_LANG", "fr")
+        .env("VXS_UNDO", "0")
+        .env("VXS_AUDIT_LOG", dir.join("audit.log"))
+        .output()
+        .unwrap();
+    (
+        o.status.success(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+/// `rm $base/cache --recursive` supprimait tout `$base` : le mot était
+/// coupé en deux arguments.
+#[test]
+fn variable_collee_a_un_chemin_reste_un_seul_argument() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("base/cache")).unwrap();
+    std::fs::write(d.path().join("base/garder.txt"), "x").unwrap();
+    let (ok, _, err) = vxs(
+        "let base = \"./base\"\nrm $base/cache --recursive",
+        d.path(),
+    );
+    assert!(ok, "{err}");
+    assert!(!d.path().join("base/cache").exists());
+    assert!(
+        d.path().join("base/garder.txt").exists(),
+        "tout $base supprimé"
+    );
+    let (_, out, _) = vxs("let v = \"1.2\"; print ./release/$v", d.path());
+    assert_eq!(out.trim(), "./release/1.2");
+}
+
+/// `mkdir a && cd a` créait les dossiers `&&` et `cd`.
+#[test]
+fn operateurs_de_bash_refuses_avec_l_equivalent() {
+    let d = tempfile::tempdir().unwrap();
+    for (code, aide) in [
+        ("mkdir a && cd a", "`;`"),
+        ("ls > liste.txt", "save"),
+        ("ls 2>/dev/null", "try"),
+        ("ls || print non", "try"),
+    ] {
+        let (ok, _, err) = vxs(code, d.path());
+        assert!(!ok, "{code} accepté");
+        assert!(
+            err.contains("n'existe pas en VXS") && err.contains(aide),
+            "{code} : {err}"
+        );
+    }
+    assert!(!d.path().join("&&").exists() && !d.path().join("a").exists());
+    // une comparaison reste une comparaison
+    let (ok, out, _) = vxs("print (3 > 2)", d.path());
+    assert!(ok && out.trim() == "true");
+}
+
+/// Le README utilise `ls *.jpg`, qui n'existait pas.
+#[test]
+fn ls_accepte_un_motif_et_un_fichier() {
+    let d = tempfile::tempdir().unwrap();
+    for f in ["a.log", "b.log", "c.txt"] {
+        std::fs::write(d.path().join(f), "x").unwrap();
+    }
+    let (ok, out, err) = vxs("ls *.log -> length", d.path());
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "2");
+    let (_, out, _) = vxs("ls ./?.txt -> length", d.path());
+    assert_eq!(out.trim(), "1");
+    let (ok, out, err) = vxs("ls c.txt -> length", d.path());
+    assert!(ok && out.trim() == "1", "{err}");
+}
+
+/// Le REPL se fermait (« Input/output error ») après une commande
+/// introuvable : le terminal restait au programme qui n'avait pas démarré.
+#[cfg(target_os = "linux")]
+#[test]
+fn repl_survit_a_une_commande_introuvable() {
+    if Command::new("python3").arg("-V").output().is_err() {
+        eprintln!("python3 absent : test sauté");
+        return;
+    }
+    const DRIVER: &str = r#"
+import os, pty, sys, time, select, re
+exe = sys.argv[1]
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ['VXS_LANG'] = 'fr'
+    os.execv(exe, [exe, '--no-config'])
+out = b''
+def rd(t):
+    global out
+    end = time.time() + t
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                out += os.read(fd, 65536)
+            except OSError:
+                return
+rd(1)
+for c in [b'gti-introuvable\r', b'print ("ENCORE-" + "LA")\r', b'exit\r']:
+    try:
+        os.write(fd, c)
+    except OSError:
+        break
+    rd(1.5)
+os.waitpid(pid, 0)
+print(re.sub(rb'\x1b\[[0-9;:?]*[a-zA-Z]', b'', out).decode(errors='replace'))
+"#;
+    let o = Command::new("python3")
+        .args(["-c", DRIVER, env!("CARGO_BIN_EXE_vxs")])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("introuvable"), "{out}");
+    assert!(out.contains("ENCORE-LA"), "REPL fermé :\n{out}");
+}

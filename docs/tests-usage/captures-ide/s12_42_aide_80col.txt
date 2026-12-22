@@ -1,0 +1,24 @@
+ V┌ Aide — VXS ──────────────────────────────────────────────────────────────┐
+  │Script (en haut)                                                          │
+  │  F5            exécuter (enregistre d'abord)    F6  simuler : rien n'est │
+  │  F7            vérifier                          F8  insérer le bloc need│
+  │  Ctrl-S        enregistrer                       Ctrl-Z / Ctrl-Y  annuler│
+  │  Échap         arrêter l'exécution               Tab  indenter           │
+  │                                                                          │
+  │Console (en bas)                                                          │
+  │  Entrée        exécuter la commande tapée        ↑ ↓  commandes précédent│
+  │  PgPréc/PgSuiv faire défiler                     clear  vider la console │
+  │  Chaque commande s'exécute à part : une variable du script n'y existe pas│
+  │                                                                          │
+  │Partout                                                                   │
+  │  F2 ou clic    passer de l'éditeur à la console  molette  faire défiler  │
+┌ │  F1            cette aide                        Ctrl-Q  quitter         │─┐
+│C│                                                                          │ │
+│F│Marge : ● erreur  ▲ attention ; le message s'affiche dans la barre d'état.│ │
+│ │Aide du langage : tapez `help` dans la console (`help ls`, `help needs`…).│ │
+│ │                                                                          │ │
+│ │                       (une touche pour fermer)                           │ │
+│ │                                                                          │ │
+│V│                                                                          │ │
+└─└──────────────────────────────────────────────────────────────────────────┘─┘
+ F5 exécuter · F6 simuler · F2 console/éditeur · F1 aide · Ctrl-S enregistrer ·

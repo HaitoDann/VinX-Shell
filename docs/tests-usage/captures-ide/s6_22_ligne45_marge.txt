@@ -1,0 +1,30 @@
+ VXS — demo.vxs
+ 29   # 4. Des données structurées, converties en JSON en une ligne.
+ 30   let moi = {
+ 31       nom: "Ana",
+ 32       langages: ["VXS", "Rust"],
+ 33       depuis: (date 2026-12-01)
+ 34   }
+ 35   print ""
+ 36   print "Un record converti en JSON :"
+ 37   $moi -> to json -> print
+ 38
+ 39   # 5. La sécurité : ce script n'a pas déclaré `write`, donc écrire est REFUSÉ,
+ 40   #    par VXS et par le système. L'éditeur l'a signalé AVANT l'exécution
+ 41   #    (point rouge dans la marge ; F7 liste les problèmes dans la console).
+ 42   #    À l'exécution, l'erreur est attrapée et affichée.
+ 43   print ""
+ 44   try {
+ 45 ●     "piratage" -> save ~/vxs-test.txt
+┌ Console ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Console VXS : tapez une commande puis Entrée (ex. ls . -> first 3).                                                   │
+│F5 exécute le script du haut ; sa sortie s'affiche ici.                                                               │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│VXS ❯                                                                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ⚠ sera refusé : `~/vxs-test.txt` n'est pas couvert par `write` dans needs                                       L45 C1
