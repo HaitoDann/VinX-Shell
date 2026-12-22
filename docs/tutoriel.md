@@ -81,8 +81,12 @@ let n = 7
 if $n > 5 { print "grand" } else { print "petit" }
 let taille = if $n > 5 { "grand" } else { "petit" }
 for f in (ls .) { print $f.name }
+let mut i = 0
+while $i < 3 { i = $i + 1 }
 ```
 
+`while` répète tant que la condition est vraie ; dans `for` et `while`,
+`break` sort de la boucle et `continue` passe au tour suivant.
 `( … )` donne le résultat d'une commande. `$l.0` est le premier élément
 d'une liste, `$l.-1` le dernier.
 

@@ -599,6 +599,12 @@ impl Interpreter {
                 payload: None,
                 ..e
             }),
+            Err(e) if matches!(e.kind, ErrorKind::Break | ErrorKind::Continue) => Err(VxsError {
+                kind: ErrorKind::Syntax,
+                message: format!("`{}` en dehors d'une boucle for ou while", e.kind.label()),
+                payload: None,
+                ..e
+            }),
             r => r,
         }
     }
@@ -722,7 +728,11 @@ impl Interpreter {
                     let scope = self.scopes.last_mut().unwrap();
                     scope.0.truncate(1);
                     scope.0[0].1.value = item;
-                    r = self.block(body);
+                    r = match self.block(body) {
+                        Err(e) if e.kind == ErrorKind::Break => break,
+                        Err(e) if e.kind == ErrorKind::Continue => Ok(()),
+                        r => r,
+                    };
                     if r.is_err() {
                         break;
                     }
@@ -778,6 +788,21 @@ impl Interpreter {
                 self.functions.insert(f.name.clone(), f.clone());
             }
             Stmt::Use { path, span } => self.use_module(path, *span)?,
+            Stmt::While { cond, body, .. } => loop {
+                self.checkpoint()?;
+                if !self.condition(cond, None)? {
+                    break;
+                }
+                match self.scoped(body) {
+                    Err(e) if e.kind == ErrorKind::Break => break,
+                    Err(e) if e.kind == ErrorKind::Continue => {}
+                    r => r?,
+                }
+            },
+            Stmt::Break { span } => return Err(VxsError::at(ErrorKind::Break, "break", *span)),
+            Stmt::Continue { span } => {
+                return Err(VxsError::at(ErrorKind::Continue, "continue", *span))
+            }
             Stmt::Return { value, span } => {
                 let v = match value {
                     Some(p) => self.pipeline(p, true)?,
@@ -1175,16 +1200,7 @@ impl Interpreter {
             let scope = self.scopes.last_mut().unwrap();
             scope.0.truncate(1);
             scope.0[0].1.value = item;
-            let r = (|| -> Result<Value> {
-                let Some((last, rest)) = body.split_last() else {
-                    return Ok(Value::Nothing);
-                };
-                for s in rest {
-                    self.stmt(s)?;
-                }
-                self.last_value(last)
-            })();
-            match r? {
+            match self.each_body(body)? {
                 Value::Nothing => {}
                 v => out.push(v),
             }
@@ -1437,6 +1453,12 @@ impl Interpreter {
             Err(e) if e.kind == ErrorKind::Return => {
                 Ok(e.payload.map(|b| *b).unwrap_or(Value::Nothing))
             }
+            Err(e) if matches!(e.kind, ErrorKind::Break | ErrorKind::Continue) => Err(VxsError {
+                kind: ErrorKind::Syntax,
+                message: format!("`{}` en dehors d'une boucle for ou while", e.kind.label()),
+                payload: None,
+                ..e
+            }),
             r => r,
         }
     }
@@ -2340,7 +2362,10 @@ fn stmt_span(s: &Stmt) -> Option<Span> {
         Stmt::Let { span, .. }
         | Stmt::Assign { span, .. }
         | Stmt::If { span, .. }
-        | Stmt::For { span, .. } => *span,
+        | Stmt::For { span, .. }
+        | Stmt::While { span, .. }
+        | Stmt::Break { span }
+        | Stmt::Continue { span } => *span,
         Stmt::Try { span, .. } | Stmt::Return { span, .. } | Stmt::Use { span, .. } => *span,
         Stmt::Def(f) => f.span,
         Stmt::Pipeline(p) => p.span,

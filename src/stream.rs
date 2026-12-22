@@ -169,10 +169,24 @@ impl Interpreter {
         let Some((last, rest)) = body.split_last() else {
             return Ok(Value::Nothing);
         };
-        for s in rest {
-            self.stmt(s)?;
-        }
-        self.last_value(last)
+        let r = (|| {
+            for s in rest {
+                self.stmt(s)?;
+            }
+            self.last_value(last)
+        })();
+        // `each` n'est pas une boucle pour break/continue : erreur claire
+        r.map_err(|e| match e.kind {
+            ErrorKind::Break | ErrorKind::Continue => VxsError {
+                kind: ErrorKind::Syntax,
+                message: format!(
+                    "`{}` dans `each` : utilisez `for x in …` pour pouvoir sortir de la boucle",
+                    e.kind.label()
+                ),
+                ..e
+            },
+            _ => e,
+        })
     }
 
     /// Boucle `for` sur un flux : un élément à la fois.
@@ -216,12 +230,20 @@ impl Interpreter {
                 let scope = self.scopes.last_mut().unwrap();
                 scope.0.truncate(1);
                 scope.0[0].1.value = item;
-                self.block(body)?;
+                match self.block(body) {
+                    Err(e) if e.kind == ErrorKind::Break => return Err(e),
+                    Err(e) if e.kind == ErrorKind::Continue => {}
+                    r => r?,
+                }
             }
             Ok(())
         })();
         self.scopes.pop();
-        r?;
+        match r {
+            // `break` : le flux est abandonné (le programme qui l'alimente est arrêté)
+            Err(e) if e.kind == ErrorKind::Break => return Ok(()),
+            r => r?,
+        }
         self.for_end(seen, &mut src, iter_span)
     }
 

@@ -140,6 +140,7 @@ Les bases de VXS
   ls . -> each { print .name }  each : pour chaque élément ($it, ou each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         boucles ; ( … ) donne le résultat d'une commande
+  while $n < 10 { … }           tant que ; break sort de la boucle, continue passe au tour suivant
   # commentaire
 Un pipeline peut continuer à la ligne suivante en commençant par ->.
 .champ : champ de l'élément courant (dans where, each, sort, select).

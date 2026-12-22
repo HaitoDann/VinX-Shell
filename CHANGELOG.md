@@ -50,6 +50,7 @@ Retours de quatre testeurs IA (débutant, habitué de bash, admin système, IDE)
 - Complétion des chemins depuis le dossier de `cd`, noms avec espaces entre guillemets.
 - `ls *.log` (motif) et `ls fichier`.
 - `VXS_STRICT=1` et `--require-trust` s'appliquent aussi à `vxs -c` et à l'entrée standard.
+- Nouveau : `while condition { … }`, `break` et `continue` dans `for` et `while` (`vxs check` signale un `break` hors d'une boucle).
 - Tutoriel : l'exemple `needs` du § 9 était faux (`mv` demande `write` sur le dossier de départ) ; dans le REPL, une ligne qui finit par `->` continue à la ligne suivante, et une ligne qui commence par `->` explique pourquoi.
 - Démo : le refus d'écriture est montré en premier ; elle analyse vos Documents (non vides grâce à l'installateur Windows). IDE : console plus grande ; un refus dans un `try` n'est plus une erreur pour F7 et n'est plus proposé par F8.
 - Journal d'audit : événement `run` (utilisateur, machine, SHA-256 du script, `needs`), refus du mode strict et de trust journalisés, identifiants uniques.

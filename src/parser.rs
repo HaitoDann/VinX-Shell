@@ -17,7 +17,7 @@ const FIELD_COMMANDS: &[&str] = &[
 
 const KEYWORDS: &[&str] = &[
     "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try",
-    "catch", "def", "return", "use",
+    "catch", "def", "return", "use", "while", "break", "continue",
 ];
 
 pub fn parse(src: &str) -> Result<Program> {
@@ -619,6 +619,27 @@ impl Parser {
                 value,
                 span: start.to(Span::new(end, end)),
             });
+        }
+        if self.is_word("while") {
+            self.next();
+            let cond = self.expr()?;
+            let body = self.block()?;
+            return Ok(Stmt::While {
+                cond,
+                body,
+                span: start.to(Span::new(self.prev_end(), self.prev_end())),
+            });
+        }
+        for kw in ["break", "continue"] {
+            if self.is_word(kw) {
+                self.next();
+                let span = start.to(Span::new(self.prev_end(), self.prev_end()));
+                return Ok(if kw == "break" {
+                    Stmt::Break { span }
+                } else {
+                    Stmt::Continue { span }
+                });
+            }
         }
         if self.is_word("for") {
             self.next();

@@ -204,3 +204,20 @@ fn ligne_commencant_par_fleche_explique_la_suite() {
         "{err}"
     );
 }
+
+/// L'habitué de bash : pas de while, break ni continue.
+#[test]
+fn while_break_continue() {
+    let d = tempfile::tempdir().unwrap();
+    let code = "let mut i = 0\nlet mut vus = []\nwhile $i < 10 {\n    i = $i + 1\n    if $i == 2 { continue }\n    if $i == 5 { break }\n    vus = ($vus + [$i])\n}\nprint ($vus -> each { $it * 10 } -> sum)\nfor x in [1, 2, 3] {\n    if $x == 2 { break }\n    print \"for $x\"\n}";
+    let (ok, out, err) = vxs(code, d.path());
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("80") && out.contains("for 1") && !out.contains("for 2"),
+        "{out}"
+    );
+    let (ok, _, err) = vxs("[1] -> each { break }", d.path());
+    assert!(!ok && err.contains("for x in"), "{err}");
+    let (ok, _, err) = vxs("break", d.path());
+    assert!(!ok && err.contains("en dehors d'une boucle"), "{err}");
+}

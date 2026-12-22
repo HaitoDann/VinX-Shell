@@ -31,6 +31,9 @@ pub enum ErrorKind {
     User,
     /// Contrôle de flux interne (`return`) : jamais attrapé par try/`?`.
     Return,
+    /// `break` / `continue` : contrôle de boucle, jamais attrapé par try/`?`.
+    Break,
+    Continue,
     /// `exit [code]` : jamais attrapé par try/`?`.
     Exit(i32),
     /// Ctrl-C : jamais attrapé par try/`?`.
@@ -50,6 +53,8 @@ impl ErrorKind {
             ErrorKind::Io => "e/s",
             ErrorKind::User => "script",
             ErrorKind::Return => "return",
+            ErrorKind::Break => "break",
+            ErrorKind::Continue => "continue",
             ErrorKind::Exit(_) => "exit",
             ErrorKind::Interrupted => "interruption",
             ErrorKind::Timeout => "délai",
@@ -60,7 +65,12 @@ impl ErrorKind {
     pub fn is_control(self) -> bool {
         matches!(
             self,
-            ErrorKind::Return | ErrorKind::Exit(_) | ErrorKind::Interrupted | ErrorKind::Timeout
+            ErrorKind::Return
+                | ErrorKind::Break
+                | ErrorKind::Continue
+                | ErrorKind::Exit(_)
+                | ErrorKind::Interrupted
+                | ErrorKind::Timeout
         )
     }
 }

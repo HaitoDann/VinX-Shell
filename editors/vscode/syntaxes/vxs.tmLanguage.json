@@ -112,7 +112,7 @@
       "patterns": [
         {
           "name": "keyword.control.vxs",
-          "match": "\\b(if|else|for|in|try|catch|return|exit|where|use)\\b"
+          "match": "\\b(if|else|for|while|break|continue|in|try|catch|return|exit|where|use)\\b"
         },
         {
           "name": "storage.modifier.vxs",
@@ -179,7 +179,7 @@
         },
         {
           "name": "entity.name.function.call.vxs",
-          "match": "(?<=^|\\||->|\\{|;)\\s*(?!(?:if|else|for|in|try|catch|return|exit|where|each|needs|use|let|mut|def|and|or|not|true|false|null)\\b)[\\^!]?[A-Za-z_][\\w.-]*"
+          "match": "(?<=^|\\||->|\\{|;)\\s*(?!(?:if|else|for|while|break|continue|in|try|catch|return|exit|where|each|needs|use|let|mut|def|and|or|not|true|false|null)\\b)[\\^!]?[A-Za-z_][\\w.-]*"
         }
       ]
     },

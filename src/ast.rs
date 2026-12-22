@@ -37,6 +37,18 @@ pub enum Stmt {
         span: Span,
         code: Code,
     },
+    /// `while condition { … }`
+    While {
+        cond: Expr,
+        body: Block,
+        span: Span,
+    },
+    Break {
+        span: Span,
+    },
+    Continue {
+        span: Span,
+    },
     /// `try { … } catch err { … }` (le `catch` est facultatif).
     Try {
         body: Block,

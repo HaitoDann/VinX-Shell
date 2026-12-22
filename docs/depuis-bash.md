@@ -29,7 +29,8 @@ marque `# À TRADUIRE` et `# DANGER` ce qu'il faut revoir à la main.
 | `$((a + 1))` | `$a + 1` |
 | `$((7 / 2))` → 3 | `7 // 2` → 3 (et `7 / 2` → 3.5) |
 | `if [ -f x ]; then … fi` | `if (exists x) { … }` |
-| `for f in *.txt; do … done` | `for f in (ls . -> where (.name -> ends-with ".txt")) { … }` |
+| `for f in *.txt; do … done` | `for f in (ls *.txt) { … }` |
+| `while [ $n -lt 10 ]; do … done` | `while $n < 10 { … }` (avec `break`, `continue`) |
 | `while read l; do … done < f` | `open f -> lines -> each { … }` |
 | `cmd \|\| echo "raté"` | `try { cmd } catch err { print "raté" }` |
 | `${VAR:-défaut}` | `$env.VAR ?? "défaut"` |

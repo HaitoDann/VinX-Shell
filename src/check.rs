@@ -172,6 +172,8 @@ struct Checker<'a> {
     in_def: bool,
     /// Profondeur de `try` : un refus attrapé est voulu (démo, tests de droits).
     in_try: usize,
+    /// Profondeur de boucles `for`/`while` (pour `break` et `continue`).
+    in_loop: usize,
     policy: Option<Policy>,
     cwd: &'a Path,
     home: &'a Path,
@@ -287,7 +289,29 @@ impl Checker<'_> {
                 var, iter, body, ..
             } => {
                 self.expr(iter);
+                self.in_loop += 1;
                 self.with_scope(&[(var, false)], |c| c.block(body));
+                self.in_loop -= 1;
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.in_loop += 1;
+                self.with_scope(&[], |c| c.block(body));
+                self.in_loop -= 1;
+            }
+            Stmt::Break { span } | Stmt::Continue { span } => {
+                if self.in_loop == 0 {
+                    let kw = if matches!(s, Stmt::Break { .. }) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.diag(
+                        Severity::Error,
+                        format!("`{kw}` en dehors d'une boucle for ou while"),
+                        *span,
+                    );
+                }
             }
             Stmt::Try {
                 body,
@@ -320,11 +344,13 @@ impl Checker<'_> {
                 }
                 let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
                 let was = std::mem::replace(&mut self.in_def, true);
+                let loops = std::mem::replace(&mut self.in_loop, 0);
                 let mut vars: Vec<(&str, bool)> =
                     f.params.iter().map(|p| (p.name.as_str(), false)).collect();
                 vars.push(("in", false));
                 self.with_scope(&vars, |c| c.block(&f.body));
                 self.in_def = was;
+                self.in_loop = loops;
                 self.scopes = saved;
             }
             Stmt::Return { value, span } => {
@@ -426,7 +452,10 @@ impl Checker<'_> {
                 Element::Command(c) => self.command(c),
                 Element::Each { var, body, .. } => {
                     let name = var.as_deref().unwrap_or("it");
+                    // un bloc `each { … }` n'est pas une boucle pour break
+                    let loops = std::mem::replace(&mut self.in_loop, 0);
                     self.with_scope(&[(name, false)], |c| c.block(body));
+                    self.in_loop = loops;
                 }
             }
         }
@@ -692,6 +721,7 @@ pub fn check_in(
         modules: BTreeSet::new(),
         in_def: false,
         in_try: 0,
+        in_loop: 0,
         policy,
         cwd,
         home,

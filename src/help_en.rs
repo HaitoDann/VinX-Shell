@@ -150,6 +150,7 @@ VXS basics
   ls . -> each { print .name }  each: for each element ($it, or each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         loops; ( … ) gives the result of a command
+  while $n < 10 { … }           while loop; break leaves the loop, continue skips to the next turn
   # comment
 A pipeline can continue on the next line starting with ->.
 .field: field of the current element (in where, each, sort, select).

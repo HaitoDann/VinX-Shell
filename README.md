@@ -109,7 +109,7 @@ Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md)
        -> sort .modified
    ```
 5. **`.champ` désigne un champ de l'élément en cours**, dans `where`, `each`, `sort` et `select` : `.size`, `.name`.
-6. **`if`, `for`, `each` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }`, `for f in (ls .) { … }`, et `ls . -> each { print .name }` (`$it` désigne l'élément, ou `each f { … }` pour le nommer).
+6. **`if`, `for`, `while`, `each` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }`, `for f in (ls .) { … }`, `while $n < 10 { … }` (avec `break` et `continue`), et `ls . -> each { print .name }` (`$it` désigne l'élément, ou `each f { … }` pour le nommer).
 7. **Les unités se lisent naturellement** : tailles `5mb`, durées `30s`, `5min`, `7d`, dates `now - 7d`.
 8. **`needs { … }` en tête, si on veut restreindre le script** :
    ```vxs
