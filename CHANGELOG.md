@@ -42,6 +42,11 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+## 1.0.0-beta.4 — 2026-12-23
+
+**Les 12 points bloquants trouvés par quatre testeurs IA sont corrigés.**
+
+
 Retours de quatre testeurs IA (débutant, habitué de bash, admin système, IDE), rapports dans `docs/tests-usage/` :
 
 - **Corrigé (dangereux)** : `$base/cache` était coupé en deux arguments (`rm $base/cache --recursive` supprimait tout `$base`) ; `./release/$v` gardait `$v` tel quel. Une variable collée à un chemin donne maintenant un seul chemin.
