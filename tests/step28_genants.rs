@@ -200,3 +200,37 @@ fn lock_une_seule_execution() {
     assert!(run("lock essai").status.success());
     assert!(!run("lock ../x").status.success());
 }
+
+#[test]
+fn undo_retire_les_dossiers_crees_et_explique() {
+    let d = tempfile::tempdir().unwrap();
+    let st = d.path().join("etat");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vxs"))
+            .args(args)
+            .current_dir(d.path())
+            .env("XDG_STATE_HOME", &st)
+            .env("LOCALAPPDATA", &st)
+            .env("VXS_TRASH_DIR", st.join("corbeille"))
+            .env("VXS_LANG", "fr")
+            .output()
+            .unwrap()
+    };
+    std::fs::write(d.path().join("f.pdf"), "x").unwrap();
+    assert!(
+        run(&["-c", "mkdir ./Docs/PDF --parents\nmv ./f.pdf ./Docs/PDF/"])
+            .status
+            .success()
+    );
+    let o = run(&["undo"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(d.path().join("f.pdf").exists());
+    assert!(!d.path().join("Docs").exists());
+    // conflit : le fichier d'origine a été recréé
+    assert!(run(&["-c", "mkdir ./A\nmv ./f.pdf ./A/"]).status.success());
+    std::fs::write(d.path().join("f.pdf"), "nouveau").unwrap();
+    let o = run(&["undo"]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("existe à nouveau"), "{out}");
+    assert!(run(&["undo", "--help"]).status.success());
+}

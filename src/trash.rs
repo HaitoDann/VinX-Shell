@@ -580,11 +580,20 @@ pub fn undo(run: &RunInfo, dry: bool) -> Result<UndoReport> {
             }
             "moved" => {
                 let (from, to) = (s(e, "from"), s(e, "to"));
-                if from.symlink_metadata().is_ok() || to.symlink_metadata().is_err() {
+                if from.symlink_metadata().is_ok() {
                     (
                         false,
                         format!(
-                            "{} → {} : impossible de remettre en place",
+                            "{} existe à nouveau (recréé depuis) : il est gardé, et {} reste où il est ; comparez-les puis déplacez à la main",
+                            from.display(),
+                            to.display()
+                        ),
+                    )
+                } else if to.symlink_metadata().is_err() {
+                    (
+                        false,
+                        format!(
+                            "{} n'existe plus (déplacé ou supprimé depuis) : rien à remettre en {}",
                             to.display(),
                             from.display()
                         ),

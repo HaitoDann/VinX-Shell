@@ -3,6 +3,15 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("commande introuvable : `{}` — c'est une commande de l'exécutable : !vxs {} …", "command not found: `{}` — it is a command of the executable: !vxs {} …"),
+    ("À annuler : {} du {} (dans {})", "To undo: {} of {} (in {})"),
+    ("  · … et {} autre(s)", "  · … and {} more"),
+    ("  (cette exécution a eu lieu dans un autre dossier)", "  (this run happened in another folder)"),
+    ("Annuler ces opérations ? [o/N] ", "Undo these operations? [y/N] "),
+    ("Rien n'a été annulé.", "Nothing was undone."),
+    ("undo : option inconnue {} (usage : vxs undo [--list] [--dry-run] [--yes])", "undo: unknown option {} (usage: vxs undo [--list] [--dry-run] [--yes])"),
+    ("{} existe à nouveau (recréé depuis) : il est gardé, et {} reste où il est ; comparez-les puis déplacez à la main", "{} exists again (recreated since): it is kept, and {} stays where it is; compare them, then move by hand"),
+    ("{} n'existe plus (déplacé ou supprimé depuis) : rien à remettre en {}", "{} no longer exists (moved or deleted since): nothing to put back in {}"),
     ("usage : lock nom", "usage: lock name"),
     ("nom de verrou invalide `{}` (lettres, chiffres, - _ .)", "invalid lock name `{}` (letters, digits, - _ .)"),
     ("dossier d'état introuvable", "state folder not found"),

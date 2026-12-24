@@ -21,7 +21,7 @@ ctrlc = "3"
 flate2 = "1.1.11"
 mimalloc = { version = "0.1.52", default-features = false }
 ratatui = "0.29"
-regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode", "perf"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
 rustyline = "14.0.0"
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -8,7 +8,7 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 - **Toute erreur arrête le script**, y compris un programme externe qui renvoie un code non nul.
 - **Permissions déclarées** en tête de script avec un bloc `needs { … }`, facultatif. Avec `needs`, un script n'a **que** les droits déclarés. Sans `needs`, il fonctionne comme en bash, sauf en mode strict (`VXS_STRICT=1`) où il est refusé.
 - **Confinement par le noyau** (Landlock + seccomp sous Linux, Job Object sous Windows) : un programme externe lancé depuis un script ne peut lire, écrire et se connecter au réseau que dans les limites de `needs`.
-- **`vxs undo`** : `rm`, `mv`, `cp --force` et `save` passent par une corbeille ; la dernière exécution s'annule d'une commande.
+- **`vxs undo`** : `rm`, `mv`, `cp`, `mkdir` et `save` passent par une corbeille ; la dernière exécution s'annule d'une commande.
 - **Secrets** : une valeur `secret` n'est jamais affichée ni journalisée.
 - **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
 - **Modules WebAssembly** : `wasm ./calcul.wasm add 40 2` appelle une fonction écrite en Rust, C… et compilée en WASM, pour le calcul qui doit aller vite. Le module tourne dans un bac à sable : il ne reçoit ni fichiers, ni réseau, ni programmes (un module qui en demande est refusé), sa mémoire et son temps sont limités par `needs`, et il faut `read` sur le fichier.
@@ -408,11 +408,13 @@ Le REPL, `-c` et les scripts sans `needs` ont tous les droits, mais tout y est j
 ```bash
 vxs nettoyage.vxs        # supprime, déplace, réécrit des fichiers…
 vxs undo --dry-run       # montre ce qui serait remis en place
-vxs undo                 # annule toute la dernière exécution
+vxs undo                 # montre ce qu'il va annuler, demande, puis annule
+vxs undo --yes           # sans demander (scripts, cron)
 vxs undo --list          # les exécutions gardées
 ```
 
-- `rm` déplace l'élément dans la corbeille ; `save --force` et `cp --force` gardent l'ancien contenu (le fichier est réécrit sur place, ses droits sont conservés) ; `save --append` note la taille d'origine ; un fichier créé est retiré par `undo`.
+- `rm` déplace l'élément dans la corbeille ; `save --force` et `cp --force` gardent l'ancien contenu (le fichier est réécrit sur place, ses droits sont conservés) ; `save --append` note la taille d'origine ; un fichier ou un dossier créé (`mkdir --parents` compris) est retiré par `undo` s'il n'a pas changé.
+- `undo` annule **toute** l'exécution, y compris une sauvegarde qu'elle a créée. Chaque `undo` remonte d'une exécution : la confirmation montre laquelle (script, date, dossier).
 - **Rien n'est écrasé** : si un fichier a été recréé ou modifié depuis, `undo` le laisse et le signale.
 - Réglages : `VXS_TRASH_DAYS` (conservation, 7 jours), `VXS_TRASH_MAX` (taille, `1gb` ; un élément plus gros est supprimé définitivement, avec un avertissement), `VXS_TRASH_RUNS` (50 exécutions), `VXS_TRASH_DIR` (emplacement, par défaut `~/.local/state/vxs/trash`, `%LOCALAPPDATA%\vxs\trash` sous Windows), `VXS_UNDO=0` pour désactiver.
 - Les programmes externes (`!rm`, `!git`…) ne passent pas par la corbeille : seules les commandes de VXS sont annulables.

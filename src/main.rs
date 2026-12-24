@@ -673,11 +673,29 @@ fn cmd_modules(args: &[String]) -> ExitCode {
 
 /// `vxs undo [--list] [--dry-run]` : annule la dernière exécution.
 fn cmd_undo(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "vxs undo [--list] [--dry-run] [--yes]\n\n\
+             Annule la dernière exécution qui a modifié des fichiers : remet en place\n\
+             ce qui a été supprimé, écrasé ou déplacé, et retire ce qu'elle a créé\n\
+             (fichiers, dossiers) s'il n'a pas changé depuis. Toute l'exécution est\n\
+             annulée, sauvegardes comprises.\n\n\
+             \x20 --list     liste les exécutions gardées (la plus récente en premier)\n\
+             \x20 --dry-run  montre ce qui serait fait, sans rien faire\n\
+             \x20 --yes      ne demande pas de confirmation (dans un terminal, VXS\n\
+             \x20            montre d'abord ce qu'il va faire et demande)"
+        );
+        return ExitCode::SUCCESS;
+    }
     let list = args.iter().any(|a| a == "--list");
     let dry = args.iter().any(|a| a == "--dry-run");
-    if let Some(a) = args.iter().find(|a| *a != "--list" && *a != "--dry-run") {
+    let yes = args.iter().any(|a| a == "--yes" || a == "-y");
+    if let Some(a) = args
+        .iter()
+        .find(|a| !matches!(a.as_str(), "--list" | "--dry-run" | "--yes" | "-y"))
+    {
         return fail(format!(
-            "undo : option inconnue {a} (usage : vxs undo [--list] [--dry-run])"
+            "undo : option inconnue {a} (usage : vxs undo [--list] [--dry-run] [--yes])"
         ));
     }
     let Some(cfg) = vxs::trash::Config::from_env() else {
@@ -706,6 +724,38 @@ fn cmd_undo(args: &[String]) -> ExitCode {
         println!("Rien à annuler : la corbeille est vide.");
         return ExitCode::SUCCESS;
     };
+    // dans un terminal : montrer ce qui va être annulé avant de le faire
+    if !dry && !yes && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        println!(
+            "À annuler : {} du {} (dans {})",
+            run.script,
+            when(run.ts),
+            run.cwd
+        );
+        if let Ok(plan) = vxs::trash::undo(run, true) {
+            for l in plan.done.iter().take(20) {
+                println!("  · {l}");
+            }
+            if plan.done.len() > 20 {
+                println!("  · … et {} autre(s)", plan.done.len() - 20);
+            }
+        }
+        let here = std::env::current_dir().unwrap_or_default();
+        if Path::new(&run.cwd) != here {
+            println!("  (cette exécution a eu lieu dans un autre dossier)");
+        }
+        print!("{}", vxs::i18n::tr("Annuler ces opérations ? [o/N] "));
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(
+            answer.trim().to_lowercase().as_str(),
+            "o" | "oui" | "y" | "yes"
+        ) {
+            println!("Rien n'a été annulé.");
+            return ExitCode::SUCCESS;
+        }
+    }
     println!(
         "{} : {} du {}",
         if dry {
@@ -844,164 +894,34 @@ struct VxsHelper {
     cwd: PathBuf,
 }
 
-/// Options connues d'une commande intégrée, tirées de son aide.
-fn option_candidates(command: &str, prefix: &str) -> Vec<String> {
-    let Some((_, usage, _, _)) = vxs::help::COMMANDS.iter().find(|(n, ..)| *n == command) else {
-        return vec![];
-    };
-    let mut out: Vec<String> = usage
-        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
-        .filter(|w| w.starts_with("--") && w.len() > 2 && w.starts_with(prefix))
-        .map(|w| w.to_string())
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-fn pairs(c: Vec<String>) -> Vec<Pair> {
-    c.into_iter()
-        .map(|s| Pair {
-            display: s.clone(),
-            replacement: s,
-        })
-        .collect()
-}
-
-/// Commandes connues : builtins, fonctions, programmes du PATH.
-fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = vxs::builtins::all_names()
-        .map(|s| s.to_string())
-        .chain(functions.iter().cloned())
-        .collect();
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            if let Ok(rd) = std::fs::read_dir(dir) {
-                out.extend(
-                    rd.flatten()
-                        .map(|e| vxs::platform::command_name(&e.file_name().to_string_lossy())),
-                );
-            }
-        }
-    }
-    out.retain(|c| c.starts_with(prefix));
-    out.sort();
-    out.dedup();
-    out
-}
-
 impl Completer for VxsHelper {
     type Candidate = Pair;
     fn complete(
         &self,
         line: &str,
         pos: usize,
-        ctx: &rustyline::Context<'_>,
+        _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<Pair>)> {
-        let before = &line[..pos];
-        let start = before
-            .rfind(|c: char| c.is_whitespace() || "|;{(".contains(c))
-            .map_or(0, |i| i + 1);
-        let word = &before[start..];
-        // `.champ` ou `$var.champ` : champs connus de la valeur en cours
-        if let Some((at, c)) = vxs::complete::complete_field(before, &self.var_fields, &self.cwd) {
-            if !c.is_empty() {
-                return Ok((at, pairs(c)));
-            }
-        }
-        let prev = before[..start].trim_end();
-        let command_pos = prev.is_empty()
-            || prev.ends_with(['|', ';', '{', '('])
-            || prev.ends_with(" =")
-            || prev.ends_with("->");
-        if let Some(name) = word.strip_prefix('$') {
-            let c = self
-                .vars
-                .iter()
-                .filter(|v| v.starts_with(name))
-                .map(|v| format!("${v}"))
-                .collect();
-            return Ok((start, pairs(c)));
-        }
-        if word.starts_with("--") {
-            // la commande du segment en cours : premier mot après le dernier séparateur
-            let seg_start = before[..start]
-                .rfind("->")
-                .map(|i| i + 2)
-                .max(before[..start].rfind(['|', ';', '{', '(']).map(|i| i + 1))
-                .unwrap_or(0);
-            let cmd = before[seg_start..start]
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_start_matches(['^', '!']);
-            let c = option_candidates(cmd, word);
-            if !c.is_empty() {
-                return Ok((start, pairs(c)));
-            }
-        }
-        if command_pos && !word.contains('/') && !word.starts_with(['~', '.', '$', '"']) {
-            let c = command_candidates(word, &self.functions);
-            return Ok((
-                start,
-                c.into_iter()
-                    .map(|s| Pair {
-                        display: s.clone(),
-                        replacement: s,
-                    })
-                    .collect(),
-            ));
-        }
-        let _ = ctx;
-        Ok((start, file_candidates(word, &self.cwd)))
+        let (at, c) = vxs::complete::candidates(
+            line,
+            pos,
+            &self.vars,
+            &self.functions,
+            &self.var_fields,
+            &self.cwd,
+        );
+        Ok((
+            at,
+            c.into_iter()
+                .map(|c| Pair {
+                    display: c.display,
+                    replacement: c.replacement,
+                })
+                .collect(),
+        ))
     }
 }
 
-/// Chemins qui complètent `word`, cherchés depuis le dossier courant de VXS
-/// (celui de `cd`, pas celui du lancement). Un nom avec des espaces est mis
-/// entre guillemets, la seule forme que VXS accepte.
-fn file_candidates(word: &str, cwd: &std::path::Path) -> Vec<Pair> {
-    let quoted = word.starts_with('"');
-    let w = word.trim_matches('"');
-    let (dir_part, prefix) = match w.rfind(['/', std::path::MAIN_SEPARATOR]) {
-        Some(i) => (&w[..=i], &w[i + 1..]),
-        None => ("", w),
-    };
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    let dir = if dir_part.is_empty() {
-        cwd.to_path_buf()
-    } else {
-        vxs::permissions::expand(dir_part, cwd, &home)
-    };
-    let Ok(rd) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<Pair> = rd
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.')) {
-                return None;
-            }
-            let is_dir = e.path().is_dir();
-            let path = format!("{dir_part}{name}{}", if is_dir { "/" } else { "" });
-            let replacement = if quoted || path.contains([' ', '\'', '"', '$', '#']) {
-                format!("\"{}\"", path.trim_start_matches('"'))
-            } else {
-                path
-            };
-            Some(Pair {
-                display: format!("{name}{}", if is_dir { "/" } else { "" }),
-                replacement,
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| a.display.cmp(&b.display));
-    out
-}
 impl Hinter for VxsHelper {
     type Hint = String;
 }
@@ -1045,7 +965,11 @@ fn prompt(it: &mut Interpreter) -> String {
 }
 
 fn repl(mut it: Interpreter, no_config: bool) -> ExitCode {
-    let mut rl: Editor<VxsHelper, DefaultHistory> = match Editor::new() {
+    // Tab : complète la partie commune, puis liste toutes les propositions
+    let config = rustyline::Config::builder()
+        .completion_type(rustyline::CompletionType::List)
+        .build();
+    let mut rl: Editor<VxsHelper, DefaultHistory> = match Editor::with_config(config) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("vxs : terminal indisponible : {e}");

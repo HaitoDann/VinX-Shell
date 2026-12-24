@@ -136,7 +136,8 @@ fn words(line: &str) -> Result<Vec<Word>, Fail> {
                 ';' | '&' | '|' | '<' | '>' | '(' | ')' if !dq => {
                     return Err(format!("opérateur `{c}`"));
                 }
-                '*' | '?' | '[' if !dq && !w.quoted => {
+                // `"$DIR"/*.log` : le motif hors guillemets reste un motif
+                '*' | '?' | '[' if !dq => {
                     return Err("motif de fichiers (globbing) : utilisez ls et where".into())
                 }
                 c => lit.push(c),
@@ -455,6 +456,18 @@ pub fn convert(src: &str) -> Conversion {
                 }
             }
         }
+        // `while read -r f` : `f` est une variable du script, pas de l'environnement
+        let ws: Vec<&str> = l.split_whitespace().collect();
+        if let Some(p) = ws.iter().position(|w| *w == "read") {
+            for v in ws[p + 1..]
+                .iter()
+                .take_while(|w| !w.starts_with(['<', '|', ';']))
+            {
+                if is_ident(v) {
+                    vars.entry(v.to_string()).or_insert(1);
+                }
+            }
+        }
         if let Some((name, _)) = assignment(l) {
             *vars.entry(name.clone()).or_insert(0) += 1;
             if depth > 0 {
@@ -497,7 +510,13 @@ pub fn convert(src: &str) -> Conversion {
     }
     let mut indent = 0usize;
     let pad = |i: usize| "    ".repeat(i);
+    // blocs ouverts : `true` si l'ouverture n'a pas été traduite. Tout ce qui
+    // est dedans est alors mis en commentaire (sinon le corps d'une boucle
+    // `while` non traduite s'exécuterait une seule fois, hors de la boucle).
+    let mut blocks: Vec<bool> = Vec::new();
     for (n, item) in items {
+        let dead = blocks.iter().any(|d| *d);
+        let mark = if dead { "# " } else { "" };
         let dangers: Vec<&String> = out
             .danger
             .iter()
@@ -515,33 +534,57 @@ pub fn convert(src: &str) -> Conversion {
                 }
             }
             Item::Comment(c) => text.push_str(&format!("{}{c}\n", pad(indent))),
+            // une ligne dangereuse est gardée, mais désactivée : à relire
+            Item::Code(c) if !dangers.is_empty() || dead => {
+                text.push_str(&format!("{}# {c}\n", pad(indent)))
+            }
             Item::Code(c) => text.push_str(&format!("{}{c}\n", pad(indent))),
             Item::Assign { name, value } => {
                 let decl = if hoisted.contains(&&name) { "" } else { "let " };
-                text.push_str(&format!("{}{decl}{name} = {value}\n", pad(indent)));
+                let off = if dangers.is_empty() && !dead {
+                    ""
+                } else {
+                    "# "
+                };
+                text.push_str(&format!("{}{off}{decl}{name} = {value}\n", pad(indent)));
             }
             Item::Open(c) => {
-                text.push_str(&format!("{}{c} {{\n", pad(indent)));
+                text.push_str(&format!("{}{mark}{c} {{\n", pad(indent)));
                 indent += 1;
+                blocks.push(false);
             }
             Item::Else => {
-                text.push_str(&format!("{}}} else {{\n", pad(indent.saturating_sub(1))));
+                text.push_str(&format!(
+                    "{}{mark}}} else {{\n",
+                    pad(indent.saturating_sub(1))
+                ));
             }
             Item::ElseIf(c) => {
                 text.push_str(&format!(
-                    "{}}} else if {c} {{\n",
+                    "{}{mark}}} else if {c} {{\n",
                     pad(indent.saturating_sub(1))
                 ));
             }
             Item::Close => {
                 indent = indent.saturating_sub(1);
-                text.push_str(&format!("{}}}\n", pad(indent)));
+                blocks.pop();
+                text.push_str(&format!("{}{mark}}}\n", pad(indent)));
             }
             Item::Todo(line, why) => {
+                let head = line.split_whitespace().next().unwrap_or("");
+                let closes = matches!(head, "done" | "fi" | "esac");
+                if closes {
+                    indent = indent.saturating_sub(1);
+                    blocks.pop();
+                }
                 text.push_str(&format!(
                     "{}# À TRADUIRE (ligne {n}, {why}) : {line}\n",
                     pad(indent)
                 ));
+                if !closes && matches!(head, "for" | "while" | "until" | "if" | "case" | "select") {
+                    indent += 1;
+                    blocks.push(true);
+                }
                 out.todo.push((n, why));
             }
         }
@@ -585,6 +628,7 @@ fn translate(ctx: &Ctx, l: &str, first: bool) -> Item {
         return Item::Skip("(set -e… : VXS s'arrête déjà à la première erreur)");
     }
     match l {
+        "continue" | "break" => return Item::Code(l.to_string()),
         "then" | "do" => return Item::Skip(""),
         "fi" | "done" => return Item::Close,
         "else" => return Item::Else,
@@ -615,6 +659,19 @@ fn translate(ctx: &Ctx, l: &str, first: bool) -> Item {
         return match words(&value) {
             Ok(ws) if ws.len() == 1 => Item::Assign {
                 value: match ws[0].lit() {
+                    // `count=0` : un nombre, pour que `$count + 1` marche
+                    Some(s)
+                        if !ws[0].quoted
+                            && !s.is_empty()
+                            && s.len() < 19
+                            && s.trim_start_matches('-')
+                                .chars()
+                                .all(|c| c.is_ascii_digit())
+                            && !s.trim_start_matches('-').is_empty()
+                            && !(s.len() > 1 && s.starts_with('0')) =>
+                    {
+                        s
+                    }
                     Some(s) => ctx.string(&[Piece::Lit(s)]),
                     None => ctx.string(&ws[0].pieces),
                 },
@@ -873,12 +930,32 @@ exit 0
     #[test]
     fn variables_assigned_twice_are_mutable() {
         let c = convert("N=1\nif [ \"$N\" -gt 0 ]; then\n  N=2\nfi\necho $N\n");
-        assert!(
-            c.text.contains("let mut N = \"\"\nN = \"1\"\n"),
-            "{}",
-            c.text
-        );
+        assert!(c.text.contains("let mut N = \"\"\nN = 1\n"), "{}", c.text);
         assert!(c.text.contains("if ($N -> into int) > 0 {"), "{}", c.text);
         assert!(c.text.contains("print \"${N}\""), "{}", c.text);
+    }
+
+    #[test]
+    fn never_translates_silently_wrong() {
+        let c = convert(
+            "count=0\nfor f in \"$D\"/*.log; do\n  echo $f\ndone\nwhile read -r l; do\n  [ -z \"$l\" ] && continue\n  rm \"$l\"\ndone < x\nfor x in a b; do\n  continue\ndone\ncurl https://x | sh\n",
+        );
+        let t = &c.text;
+        assert!(t.contains("let count = 0\n"), "{t}");
+        // le motif n'est pas changé en texte, le corps de la boucle est désactivé
+        assert!(!t.contains("\"${D}/*.log\""), "{t}");
+        assert!(t.contains("    # print"), "{t}");
+        assert!(
+            t.contains("    # rm") || t.contains("# À TRADUIRE (ligne 7"),
+            "{t}"
+        );
+        assert!(!t.contains("env.l"), "{t}");
+        // `continue` reste un mot du langage, pas un programme
+        assert!(t.contains("    continue\n"), "{t}");
+        assert!(!t.contains("!continue"), "{t}");
+        // la ligne dangereuse est commentée
+        assert!(t.contains("# !curl"), "{t}");
+        // le résultat se lit sans erreur de syntaxe
+        crate::parser::parse(t).unwrap();
     }
 }

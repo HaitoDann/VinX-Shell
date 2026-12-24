@@ -49,6 +49,12 @@ peuvent encore changer avant la version finale.
   - `$x>3` propose d'entourer l'opérateur d'espaces, `if ls … > 3` propose des parenthèses, un `{` jamais fermé montre la ligne où il s'ouvre ;
   - un champ absent d'un gros record (`$env.X`) n'affiche plus des centaines de noms.
 - `save` refuse de créer un fichier vide quand il ne reçoit rien (`print "x" -> save f`) ; `trim ":"` retire les caractères donnés.
+- Plus rapide : expressions régulières optimisées (`find`, `matches`, `parse`, `replace`) ; `find` sur un journal de 60 Mo passe de 1,45 s à 0,19 s. Le binaire grossit d'environ 0,5 Mo.
+- IDE, REPL et outils (retours des testeurs) :
+  - IDE : la console revient à la ligne, Tab y complète comme le REPL, Échap vide la ligne ; Ctrl-F cherche dans le script ; un collage est inséré tel quel (collage entre crochets) ; l'avertissement de Ctrl-Q n'est plus caché ; aide F1 lisible en entier ;
+  - REPL : Tab liste toutes les propositions ; après `->`, les commandes VXS passent avant les programmes ; `undo`, `check`… tapés seuls renvoient vers `!vxs undo` ;
+  - `vxs convert` ne produit plus de code faux : motifs `*` après des guillemets, corps des boucles non traduites et lignes `DANGER` mis en commentaire ; `continue`/`break` gardés ; `count=0` devient un nombre ; les variables de `read` ne deviennent plus `$env.x` ;
+  - `vxs undo` : dans un terminal, montre ce qu'il va faire et demande (`--yes` pour s'en passer) ; retire les dossiers créés par `mkdir` ; explique un conflit ; `vxs undo --help`.
 - Administration (retours des testeurs) :
   - par ssh, une commande écrite pour sh (`a && b`, `cmd > f`, `ls | grep x`, `$HOME`) est confiée à `/bin/sh` même si elle se lit aussi en VXS ;
   - `lock nom` : une seule exécution à la fois (cron, systemd) ;

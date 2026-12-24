@@ -2638,6 +2638,23 @@ impl Interpreter {
 
     /// Message pour un programme introuvable, avec une suggestion.
     pub(crate) fn not_found(&self, name: &str) -> String {
+        // sous-commandes de l'exécutable, pas du langage
+        if matches!(
+            name,
+            "undo"
+                | "check"
+                | "trust"
+                | "untrust"
+                | "trusted"
+                | "build"
+                | "convert"
+                | "ide"
+                | "chsh"
+        ) {
+            return format!(
+                "commande introuvable : `{name}` — c'est une commande de l'exécutable : !vxs {name} …"
+            );
+        }
         format!(
             "commande introuvable : `{name}`{}",
             crate::suggest::command_hint(name, &self.function_names())

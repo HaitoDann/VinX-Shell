@@ -238,6 +238,168 @@ pub fn value_fields(v: &crate::value::Value) -> Option<Vec<String>> {
     }
 }
 
+/// Options connues d'une commande intégrée, tirées de son aide.
+pub fn option_candidates(command: &str, prefix: &str) -> Vec<String> {
+    let Some((_, usage, _, _)) = crate::help::COMMANDS.iter().find(|(n, ..)| *n == command) else {
+        return vec![];
+    };
+    let mut out: Vec<String> = usage
+        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .filter(|w| w.starts_with("--") && w.len() > 2 && w.starts_with(prefix))
+        .map(|w| w.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn pairs(c: Vec<String>) -> Vec<Candidate> {
+    c.into_iter()
+        .map(|s| Candidate {
+            display: s.clone(),
+            replacement: s,
+        })
+        .collect()
+}
+
+/// Commandes connues : builtins, fonctions, programmes du PATH.
+pub fn command_candidates(prefix: &str, functions: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = crate::builtins::all_names()
+        .map(|s| s.to_string())
+        .chain(functions.iter().cloned())
+        .collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                out.extend(
+                    rd.flatten()
+                        .map(|e| crate::platform::command_name(&e.file_name().to_string_lossy())),
+                );
+            }
+        }
+    }
+    out.retain(|c| c.starts_with(prefix));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Chemins qui complètent `word`, cherchés depuis le dossier courant de VXS
+/// (celui de `cd`, pas celui du lancement). Un nom avec des espaces est mis
+/// entre guillemets, la seule forme que VXS accepte.
+pub fn file_candidates(word: &str, cwd: &std::path::Path) -> Vec<Candidate> {
+    let quoted = word.starts_with('"');
+    let w = word.trim_matches('"');
+    let (dir_part, prefix) = match w.rfind(['/', std::path::MAIN_SEPARATOR]) {
+        Some(i) => (&w[..=i], &w[i + 1..]),
+        None => ("", w),
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let dir = if dir_part.is_empty() {
+        cwd.to_path_buf()
+    } else {
+        crate::permissions::expand(dir_part, cwd, &home)
+    };
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Candidate> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.')) {
+                return None;
+            }
+            let is_dir = e.path().is_dir();
+            let path = format!("{dir_part}{name}{}", if is_dir { "/" } else { "" });
+            let replacement = if quoted || path.contains([' ', '\'', '"', '$', '#']) {
+                format!("\"{}\"", path.trim_start_matches('"'))
+            } else {
+                path
+            };
+            Some(Candidate {
+                display: format!("{name}{}", if is_dir { "/" } else { "" }),
+                replacement,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.display.cmp(&b.display));
+    out
+}
+
+/// Une proposition de complétion : ce qui est montré et ce qui est inséré.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub display: String,
+    pub replacement: String,
+}
+
+/// Complétion de la ligne jusqu'à `pos` (REPL et console de l'IDE) :
+/// renvoie le début du mot remplacé et les propositions.
+pub fn candidates(
+    line: &str,
+    pos: usize,
+    vars: &[String],
+    functions: &[String],
+    var_fields: &HashMap<String, Vec<String>>,
+    cwd: &Path,
+) -> (usize, Vec<Candidate>) {
+    let before = &line[..pos];
+    let start = before
+        .rfind(|c: char| c.is_whitespace() || "|;{(".contains(c))
+        .map_or(0, |i| i + 1);
+    let word = &before[start..];
+    // `.champ` ou `$var.champ` : champs connus de la valeur en cours
+    if let Some((at, c)) = complete_field(before, var_fields, cwd) {
+        if !c.is_empty() {
+            return (at, pairs(c));
+        }
+    }
+    let prev = before[..start].trim_end();
+    let command_pos = prev.is_empty()
+        || prev.ends_with(['|', ';', '{', '('])
+        || prev.ends_with(" =")
+        || prev.ends_with("->");
+    if let Some(name) = word.strip_prefix('$') {
+        let c = vars
+            .iter()
+            .filter(|v| v.starts_with(name))
+            .map(|v| format!("${v}"))
+            .collect();
+        return (start, pairs(c));
+    }
+    if word.starts_with("--") {
+        // la commande du segment en cours : premier mot après le dernier séparateur
+        let seg_start = before[..start]
+            .rfind("->")
+            .map(|i| i + 2)
+            .max(before[..start].rfind(['|', ';', '{', '(']).map(|i| i + 1))
+            .unwrap_or(0);
+        let cmd = before[seg_start..start]
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_start_matches(['^', '!']);
+        let c = option_candidates(cmd, word);
+        if !c.is_empty() {
+            return (start, pairs(c));
+        }
+    }
+    if command_pos && !word.contains('/') && !word.starts_with(['~', '.', '$', '"']) {
+        let mut c = command_candidates(word, functions);
+        // après `->`, une commande VXS (ou une fonction) est bien plus
+        // probable qu'un programme du PATH : elles passent en tête
+        if prev.ends_with("->") {
+            c.sort_by_key(|n| !(crate::builtins::lookup(n).is_some() || functions.contains(n)));
+        }
+        return (start, pairs(c));
+    }
+    (start, file_candidates(word, cwd))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

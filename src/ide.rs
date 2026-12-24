@@ -236,6 +236,8 @@ pub enum Focus {
 
 enum Prompt {
     SaveAs(String),
+    /// Ctrl-F : texte cherché
+    Find(String),
 }
 
 /// Genre d'une ligne de la console (pour sa couleur).
@@ -593,9 +595,10 @@ impl App {
             self.running = None;
             // une sortie plus haute que la console : on montre son début
             let h = self.console_height();
-            let n = self.console.len() - self.run_start + 1;
+            let start = self.row_of(self.run_start);
+            let n = self.row_of(self.console.len()) - start + 1;
             if h > 0 && n > h {
-                self.con_top = Some(self.run_start);
+                self.con_top = Some(start);
                 self.status = format!(
                     "{msg} · début de la sortie affiché : molette ou PgPréc/PgSuiv pour défiler"
                 );
@@ -618,8 +621,42 @@ impl App {
         (self.console_area.height as usize).saturating_sub(3)
     }
 
+    /// Largeur du texte dans la console (sans les bordures).
+    fn console_width(&self) -> usize {
+        (self.console_area.width as usize).saturating_sub(2).max(10)
+    }
+
+    /// Lignes de la console coupées à sa largeur : une ligne longue (refus,
+    /// `[DRY] mv a b`) revient à la ligne au lieu d'être tronquée.
+    fn rows(&self) -> Vec<(Kind, String)> {
+        let w = self.console_width();
+        let mut out = Vec::with_capacity(self.console.len());
+        for (k, l) in &self.console {
+            let chars: Vec<char> = l.chars().collect();
+            if chars.len() <= w {
+                out.push((*k, l.clone()));
+            } else {
+                for part in chars.chunks(w) {
+                    out.push((*k, part.iter().collect()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Rang (en lignes affichées) de l'entrée `i` de la console.
+    fn row_of(&self, i: usize) -> usize {
+        let w = self.console_width();
+        self.console
+            .iter()
+            .take(i)
+            .map(|(_, l)| char_len(l).div_ceil(w).max(1))
+            .sum()
+    }
+
     fn max_top(&self) -> usize {
-        self.console.len().saturating_sub(self.console_height())
+        self.row_of(self.console.len())
+            .saturating_sub(self.console_height())
     }
 
     fn scroll_console(&mut self, delta: isize) {
@@ -663,6 +700,25 @@ impl App {
             self.help = false;
             return;
         }
+        if let Some(Prompt::Find(q)) = &mut self.prompt {
+            match k.code {
+                KeyCode::Esc => self.prompt = None,
+                KeyCode::Backspace => {
+                    q.pop();
+                }
+                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => q.push(c),
+                KeyCode::Enter | KeyCode::F(3) => {
+                    let q = q.clone();
+                    self.find_next(&q);
+                }
+                KeyCode::Char('f') => {
+                    let q = q.clone();
+                    self.find_next(&q);
+                }
+                _ => {}
+            }
+            return;
+        }
         if let Some(Prompt::SaveAs(name)) = &mut self.prompt {
             match k.code {
                 KeyCode::Esc => self.prompt = None,
@@ -702,6 +758,18 @@ impl App {
             }
             (KeyCode::Char('s'), true) => {
                 self.save();
+                return;
+            }
+            (KeyCode::Char('f'), true) => {
+                self.focus = Focus::Editor;
+                self.prompt = Some(Prompt::Find(String::new()));
+                return;
+            }
+            // Échap dans la console, sans exécution : vide la ligne tapée
+            (KeyCode::Esc, _) if self.running.is_none() && self.focus == Focus::Console => {
+                self.input.clear();
+                self.in_col = 0;
+                self.hist_idx = None;
                 return;
             }
             (KeyCode::Char('c'), true) | (KeyCode::Esc, _) => {
@@ -759,9 +827,105 @@ impl App {
         }
     }
 
+    /// Ctrl-F : prochaine occurrence après le curseur (en reprenant au début).
+    fn find_next(&mut self, q: &str) {
+        if q.is_empty() {
+            return;
+        }
+        let ql = q.to_lowercase();
+        let n = self.buf.lines.len();
+        for step in 0..=n {
+            let row = (self.buf.row + step) % n;
+            let line = self.buf.lines[row].to_lowercase();
+            let from = if step == 0 {
+                byte_idx(&line, self.buf.col + 1).min(line.len())
+            } else {
+                0
+            };
+            if let Some(i) = line.get(from..).and_then(|s| s.find(&ql)) {
+                self.buf.row = row;
+                self.buf.col = line[..from + i].chars().count();
+                self.status = format!("trouvé ligne {}", row + 1);
+                return;
+            }
+        }
+        self.status = format!("`{q}` introuvable");
+    }
+
+    /// Texte collé (collage entre crochets) : inséré tel quel, sans
+    /// l'indentation automatique.
+    pub fn paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        match self.focus {
+            Focus::Editor => self.edit(|b| {
+                for (i, part) in text.split('\n').enumerate() {
+                    if i > 0 {
+                        let row = b.row;
+                        let at = byte_idx(&b.lines[row], b.col);
+                        let rest = b.lines[row].split_off(at);
+                        b.lines.insert(row + 1, rest);
+                        b.row += 1;
+                        b.col = 0;
+                    }
+                    for c in part.chars() {
+                        let row = b.row;
+                        let i = byte_idx(&b.lines[row], b.col);
+                        b.lines[row].insert(i, c);
+                        b.col += 1;
+                    }
+                }
+            }),
+            Focus::Console => {
+                let one = text.trim_end_matches('\n').replace('\n', "; ");
+                let i = byte_idx(&self.input, self.in_col);
+                self.input.insert_str(i, &one);
+                self.in_col += char_len(&one);
+            }
+        }
+    }
+
+    /// Tab dans la console : la complétion du REPL.
+    fn complete_console(&mut self) {
+        let pos = byte_idx(&self.input, self.in_col);
+        let funcs = defined_functions(&self.buf.text());
+        let (at, c) = crate::complete::candidates(
+            &self.input,
+            pos,
+            &[],
+            &funcs,
+            &Default::default(),
+            &self.workdir(),
+        );
+        if c.is_empty() {
+            return;
+        }
+        // partie commune à toutes les propositions
+        let mut common = c[0].replacement.clone();
+        for x in &c[1..] {
+            let n = common
+                .chars()
+                .zip(x.replacement.chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            common = common.chars().take(n).collect();
+        }
+        let typed = self.input[at..pos].to_string();
+        if char_len(&common) > char_len(&typed) {
+            self.input.replace_range(at..pos, &common);
+            self.in_col = char_len(&self.input[..at + common.len()]);
+        }
+        if c.len() > 1 {
+            let list: Vec<&str> = c.iter().take(40).map(|x| x.display.as_str()).collect();
+            let more = if c.len() > 40 { " …" } else { "" };
+            self.say(Kind::Info, format!("{}{more}", list.join("  ")));
+            self.con_top = None;
+        }
+    }
+
     fn key_console(&mut self, code: KeyCode, ctrl: bool) {
         match code {
             KeyCode::Enter => self.submit(),
+            KeyCode::Tab => self.complete_console(),
             KeyCode::Char(c) if !ctrl => {
                 let i = byte_idx(&self.input, self.in_col);
                 self.input.insert(i, c);
@@ -990,8 +1154,8 @@ impl App {
         let top = self.con_top.unwrap_or(max).min(max);
         let more_below = top < max;
         let mut v: Vec<Line> = self
-            .console
-            .iter()
+            .rows()
+            .into_iter()
             .skip(top)
             .take(h)
             .map(|(k, l)| {
@@ -1003,7 +1167,7 @@ impl App {
                         .add_modifier(Modifier::BOLD),
                     Kind::Info => Style::default().fg(Color::DarkGray),
                 };
-                Line::styled(l.clone(), st)
+                Line::styled(l, st)
             })
             .collect();
         while v.len() < h {
@@ -1031,7 +1195,7 @@ impl App {
             console,
         );
 
-        if self.prompt.is_none() && !self.help {
+        if !matches!(self.prompt, Some(Prompt::SaveAs(_))) && !self.help {
             match self.focus {
                 Focus::Editor => f.set_cursor_position((
                     (main.x as usize + gutter + self.buf.col - self.left) as u16,
@@ -1054,6 +1218,14 @@ impl App {
             Some(Prompt::SaveAs(n)) => {
                 format!(" Enregistrer sous : {n}▏ (Entrée valider, Échap annuler)")
             }
+            Some(Prompt::Find(q)) => {
+                format!(
+                    " Chercher : {q}▏ (Entrée suivant, Échap fermer) · {}",
+                    self.status
+                )
+            }
+            // l'avertissement de Ctrl-Q passe avant le problème de la ligne
+            None if self.quit_armed => format!(" ⚠ {}", self.status),
             None => cur.map_or_else(|| format!(" {}", self.status), |m| format!(" ⚠ {m}")),
         };
         let pos = match self.focus {
@@ -1068,25 +1240,28 @@ impl App {
         );
 
         if self.help {
-            let area = centered(f.area(), 76, 23);
+            let area = centered(f.area(), 92, 25);
             f.render_widget(Clear, area);
             let text = "\
 Script (en haut)
   F5            exécuter (enregistre d'abord)    F6  simuler : rien n'est modifié
   F7            vérifier                          F8  insérer le bloc needs proposé
   Ctrl-S        enregistrer                       Ctrl-Z / Ctrl-Y  annuler, rétablir
-  Échap         arrêter l'exécution               Tab  indenter
+  Ctrl-F        chercher (Entrée : suivant)       Tab  indenter
+  Échap         arrêter l'exécution               collage : le texte est inséré tel quel
 
 Console (en bas)
   Entrée        exécuter la commande tapée        ↑ ↓  commandes précédentes
+  Tab           compléter (commande, chemin)      Échap  vider la ligne
   PgPréc/PgSuiv faire défiler                     clear  vider la console
   Chaque commande s'exécute à part : une variable du script n'y existe pas.
+  Sélection et copie : pas encore ; utilisez le clic droit du terminal.
 
 Partout
   F2 ou clic    passer de l'éditeur à la console  molette  faire défiler
   F1            cette aide                        Ctrl-Q  quitter
 
-Marge : ● erreur  ▲ attention ; le message s'affiche dans la barre d'état.
+Marge : ● erreur  ▲ attention  i info ; le message s'affiche dans la barre d'état.
 Aide du langage : tapez `help` dans la console (`help ls`, `help needs`…).
 
                        (une touche pour fermer)";
@@ -1108,7 +1283,11 @@ fn centered(r: Rect, w: u16, h: u16) -> Rect {
 pub fn run(path: Option<PathBuf>) -> std::io::Result<()> {
     let mut app = App::new(path)?;
     let mut terminal = ratatui::init();
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::EnableMouseCapture,
+        crossterm::event::EnableBracketedPaste
+    );
     let r = (|| -> std::io::Result<()> {
         while !app.quit {
             app.poll();
@@ -1117,13 +1296,18 @@ pub fn run(path: Option<PathBuf>) -> std::io::Result<()> {
                 match event::read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => app.key(k),
                     Event::Mouse(m) => app.mouse(m),
+                    Event::Paste(s) if app.prompt.is_none() && !app.help => app.paste(&s),
                     _ => {}
                 }
             }
         }
         Ok(())
     })();
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableMouseCapture,
+        crossterm::event::DisableBracketedPaste
+    );
     ratatui::restore();
     r
 }
@@ -1382,5 +1566,49 @@ mod tests {
         app.focus = Focus::Console;
         key(&mut app, KeyCode::PageUp, false);
         assert!(app.con_top.is_some());
+    }
+
+    #[test]
+    fn console_long_lines_wrap() {
+        let mut app = App::new(None).unwrap();
+        app.console.clear();
+        let long = format!("[DRY] mv {} ./destination-finale", "x".repeat(70));
+        app.say(Kind::Out, long);
+        let screen = screen_of(&mut app, 60, 20);
+        assert!(screen.contains("destination-finale"), "{screen}");
+    }
+
+    #[test]
+    fn find_paste_tab_escape_and_quit_message() {
+        let mut app = App::new(None).unwrap();
+        app.buf = Buffer::new("let a = 1\nprint bonjour\n");
+        key(&mut app, KeyCode::Char('f'), true);
+        for c in "bonj".chars() {
+            key(&mut app, KeyCode::Char(c), false);
+        }
+        key(&mut app, KeyCode::Enter, false);
+        assert_eq!((app.buf.row, app.buf.col), (1, 6));
+        key(&mut app, KeyCode::Esc, false);
+        assert!(app.prompt.is_none());
+        // un collage n'est pas réindenté
+        app.buf = Buffer::new("");
+        app.paste("for x in [1] {\n    print $x\n}");
+        assert_eq!(app.buf.text(), "for x in [1] {\n    print $x\n}");
+        // Tab complète dans la console, Échap vide la ligne
+        app.focus = Focus::Console;
+        app.input = "lengt".into();
+        app.in_col = 5;
+        key(&mut app, KeyCode::Tab, false);
+        assert_eq!(app.input, "length");
+        key(&mut app, KeyCode::Esc, false);
+        assert!(app.input.is_empty());
+        // Ctrl-Q : l'avertissement se voit même sur une ligne en erreur
+        app.focus = Focus::Editor;
+        app.buf = Buffer::new("print $inconnue\n");
+        app.dirty = true;
+        app.recheck();
+        key(&mut app, KeyCode::Char('q'), true);
+        let screen = screen_of(&mut app, 120, 24);
+        assert!(screen.contains("Ctrl-Q à nouveau"), "{screen}");
     }
 }

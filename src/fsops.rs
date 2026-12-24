@@ -79,7 +79,16 @@ pub fn mkdir(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Val
     let parents = flags.iter().any(|f| f == "parents");
     for p in paths(it, "mkdir", &vals)? {
         it.check_write(&p)?;
-        it.act("mkdir", &[s(&p)], |_| {
+        it.act("mkdir", &[s(&p)], |it| {
+            // dossiers qui n'existent pas encore : `vxs undo` les retirera
+            // s'ils n'ont pas changé. Enregistrés du plus profond au plus
+            // haut : l'annulation (à rebours) compare d'abord le plus haut,
+            // tel qu'il était juste après sa création
+            let new_dirs: Vec<PathBuf> = p
+                .ancestors()
+                .take_while(|a| !a.as_os_str().is_empty() && a.symlink_metadata().is_err())
+                .map(Path::to_path_buf)
+                .collect();
             let r = if parents {
                 std::fs::create_dir_all(&p)
             } else {
@@ -92,8 +101,14 @@ pub fn mkdir(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Val
                     err.message += " : ajoutez --parents pour créer aussi les dossiers parents";
                 }
                 err
-            })
-            .map(|_| Value::Nothing)
+            })?;
+            if let Some(t) = it.trash.clone() {
+                let cwd = it.cwd.clone();
+                for d in &new_dirs {
+                    lock(&t).created(d, &cwd)?;
+                }
+            }
+            Ok(Value::Nothing)
         })?;
     }
     Ok(Value::Nothing)
