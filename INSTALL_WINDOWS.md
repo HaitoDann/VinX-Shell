@@ -1,17 +1,28 @@
 # Installer VXS sous Windows et écrire un premier programme
 
-Comptez environ 10 minutes. Il faut Windows 10 ou 11 et un compte GitHub.
+Il faut Windows 10 ou 11.
 
-## 1. Télécharger VXS et l'extension VS Code
+## Le plus simple : l'installateur
+
+1. Ouvrez https://github.com/HaitoDann/VinX-Shell/releases et téléchargez `VXS-Setup.exe` (dernière version).
+2. Double-cliquez dessus. Aucun droit administrateur n'est demandé ; laissez cochée l'option « Ajouter au PATH ».
+3. Windows peut afficher « Windows a protégé votre ordinateur » (le programme n'est pas encore signé) : cliquez sur *Informations complémentaires*, puis *Exécuter quand même*.
+4. Ouvrez l'icône **VXS — éditeur** : un script de démonstration s'ouvre, F5 l'exécute, F1 affiche l'aide.
+
+C'est tout. La suite de ce guide sert à installer à la main (sans installateur), ou à prendre une version en cours de développement, et à configurer VS Code.
+
+## Installation manuelle (environ 10 minutes, compte GitHub nécessaire)
+
+### 1. Télécharger VXS et l'extension VS Code
 
 1. Ouvrez https://github.com/HaitoDann/VinX-Shell/actions et connectez-vous.
-2. Cliquez sur la dernière exécution **verte** de la branche `claude/beautiful-wright-68os43`.
+2. Cliquez sur la dernière exécution **verte** de la branche `main`.
 3. En bas de la page, dans **Artifacts**, téléchargez :
    - `vxs-windows-x86_64` : le programme `vxs.exe` ;
    - `vxs-vscode` : l'extension `vxs-vscode.vsix`.
 4. Décompressez les deux fichiers `.zip`.
 
-## 2. Installer `vxs.exe`
+### 2. Installer `vxs.exe`
 
 Ouvrez **PowerShell** (menu Démarrer, tapez « PowerShell »), puis :
 
@@ -34,7 +45,7 @@ vxs --version
 
 Si Windows affiche « Windows a protégé votre ordinateur » (SmartScreen), c'est parce que le programme n'est pas signé. Cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
 
-## 3. Installer l'extension VS Code
+### 3. Installer l'extension VS Code
 
 1. Dans VS Code, ouvrez la vue Extensions (`Ctrl+Shift+X`).
 2. Cliquez sur `…` en haut à droite, puis **Install from VSIX…**.
@@ -42,7 +53,7 @@ Si Windows affiche « Windows a protégé votre ordinateur » (SmartScreen), c'e
 
 L'extension apporte la coloration, des extraits de code (tapez `needs`, `main`, `each` puis Tab), et l'analyse à chaque enregistrement. Les erreurs sont soulignées, et l'ampoule propose d'ajouter le bon bloc `needs`.
 
-## 4. Premier essai dans le terminal
+### 4. Premier essai dans le terminal
 
 ```powershell
 vxs
@@ -59,7 +70,7 @@ help
 
 Tab complète les commandes, les chemins, les `$variables` et les `--options`. Quittez avec `exit`.
 
-## 5. Premier programme
+### 5. Premier programme
 
 Créez un dossier `C:\vxs-essais` et ouvrez-le dans VS Code (**Fichier > Ouvrir le dossier**). Créez `bonjour.vxs` :
 
@@ -99,7 +110,7 @@ VXS refuse : « refusé : lecture de C:\Windows (ajoutez `read …` dans needs) 
 
 Lancez aussi `vxs check bonjour.vxs` : il vérifie le programme sans l'exécuter, et si vous supprimez le bloc `needs`, il vous propose celui qui convient.
 
-## 6. Voir un programme complet
+### 6. Voir un programme complet
 
 Téléchargez le projet (sur GitHub : bouton **Code**, puis **Download ZIP**, en choisissant la branche ci-dessus), décompressez-le, et ouvrez le dossier dans VS Code. Puis :
 

@@ -116,7 +116,79 @@ pub fn needs_sh(code: &str, over_ssh: bool, has_terminal: bool) -> bool {
     }
     let first = code.split_whitespace().next().unwrap_or("");
     let first = first.trim_matches(|c| c == '\'' || c == '"');
-    SSH_HELPERS.contains(&first) || crate::parser::parse(code).is_err()
+    SSH_HELPERS.contains(&first) || looks_like_sh(code) || crate::parser::parse(code).is_err()
+}
+
+/// Ligne écrite pour sh, même si elle se lit aussi en VXS (avec un autre
+/// sens) : `a && b`, `a || b`, `cmd > fichier`, `ls | grep x`, `echo $HOME`.
+/// Les guillemets sont respectés : `print "a && b"` reste du VXS.
+pub fn looks_like_sh(code: &str) -> bool {
+    let mut words: Vec<String> = Vec::new();
+    let (mut cur, mut quote) = (String::new(), None::<char>);
+    for c in code.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                cur.push('Q'); // mot entre guillemets : jamais un opérateur
+            }
+            None if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            None => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    // une comparaison VXS (`where .size > 1mb`, `if $n > 3 { … }`)
+    let vxs_start = words.first().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "if" | "let" | "while" | "for" | "match" | "print" | "def" | "try"
+        )
+    }) || words
+        .iter()
+        .any(|w| matches!(w.as_str(), "where" | "->" | "{"));
+    words.iter().enumerate().any(|(i, w)| {
+        let w = w.as_str();
+        if w.contains("&&") || w.contains("||") || w.contains("$(") || w.contains('`') {
+            return true;
+        }
+        // `$HOME`, `$PATH` : une variable sh (VXS écrit `$env.HOME`)
+        if let Some(v) = w.strip_prefix('$') {
+            let name: String = v
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if name.len() > 1
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+        if !vxs_start
+            && (matches!(w, ">" | ">>" | "<" | "2>" | "2>&1" | "&>")
+                || (i > 0
+                    && (w.starts_with('>') || w.starts_with("2>"))
+                    && w.len() > 1
+                    && !w.starts_with(">=")))
+        {
+            return true;
+        }
+        // `a | grep x` : après `|`, un programme que VXS ne connaît pas
+        w == "|"
+            && words.get(i + 1).is_some_and(|n| {
+                !n.starts_with(['!', '^'])
+                    && !matches!(n.as_str(), "where" | "each")
+                    && crate::builtins::lookup(n).is_none()
+            })
+    })
 }
 
 /// Vrai si VXS a été lancé par une connexion ssh.
@@ -127,6 +199,33 @@ pub fn over_ssh() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lignes_sh_par_ssh() {
+        for l in [
+            "test -d /tmp || echo absent",
+            "echo a && echo b",
+            "df -h / > /tmp/df.txt",
+            "cd /tmp && ls",
+            "ls -la /tmp | grep x",
+            "echo $HOME",
+            "echo $(date)",
+            "uname 2>/dev/null",
+        ] {
+            assert!(looks_like_sh(l), "{l}");
+        }
+        for l in [
+            "ls",
+            "uptime",
+            "print \"a && b > c\"",
+            "ls /var/log | where .size > 1mb",
+            "if $n > 3 { print gros }",
+            "print $env.HOME",
+            "ls . | length",
+        ] {
+            assert!(!looks_like_sh(l), "{l}");
+        }
+    }
 
     #[test]
     fn login_detection() {

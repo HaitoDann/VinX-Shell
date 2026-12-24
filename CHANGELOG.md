@@ -49,6 +49,12 @@ peuvent encore changer avant la version finale.
   - `$x>3` propose d'entourer l'opérateur d'espaces, `if ls … > 3` propose des parenthèses, un `{` jamais fermé montre la ligne où il s'ouvre ;
   - un champ absent d'un gros record (`$env.X`) n'affiche plus des centaines de noms.
 - `save` refuse de créer un fichier vide quand il ne reçoit rien (`print "x" -> save f`) ; `trim ":"` retire les caractères donnés.
+- Administration (retours des testeurs) :
+  - par ssh, une commande écrite pour sh (`a && b`, `cmd > f`, `ls | grep x`, `$HOME`) est confiée à `/bin/sh` même si elle se lit aussi en VXS ;
+  - `lock nom` : une seule exécution à la fois (cron, systemd) ;
+  - guide [exploitation](docs/exploitation.md) (cron, systemd, codes de sortie, journal), rotation du journal d'audit (`/etc/logrotate.d/vxs`), page `man vxs` complète ;
+  - paquet `.deb` : mainteneur, changelog Debian, copyright, version de `debianutils`, scripts nettoyés ;
+  - documentation remise d'accord (`.profile`, contrôle des tâches, ssh, `web`, `memory`, liste des scripts de confiance) ; `INSTALL_WINDOWS.md` commence par l'installateur ; le modèle `try` de VS Code écrit `catch err`.
 - Langage (retours des testeurs) :
   - `.ext`, `.stem`, `.name`, `.parent` sur les chemins et les lignes de `ls` ; `x in [..]` ; un chemin se compare à un texte ; `into path` ;
   - `let n = try { … } catch e { 0 }` ; `$err.path`, `$err.code`, `$err.status`, `$err.body` ;

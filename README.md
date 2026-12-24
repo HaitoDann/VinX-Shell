@@ -90,13 +90,14 @@ def ll(d: path) { ls $d -> sort .name --desc }
 Les messages, l'aide (`help`) et `vxs --help` s'affichent en français ou en
 anglais selon la langue du système : `LC_ALL`, `LC_MESSAGES` puis `LANG`
 (une valeur commençant par `fr` donne le français, toute autre l'anglais ;
-`C`/`POSIX` ne comptent pas). Sous Windows, c'est la langue de l'interface.
+`C`/`POSIX` ne comptent pas ; si aucune n'est définie, comme sous cron, c'est
+le français). Sous Windows, c'est la langue de l'interface.
 `VXS_LANG=fr` ou `VXS_LANG=en` l'impose. Les mots-clés, les noms de champs et
 les données (par exemple l'état `suspendu` dans `jobs`) ne changent pas :
 un script donne le même résultat dans les deux langues.
 
 Versions et compatibilité : [CHANGELOG](CHANGELOG.md).
-Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md)
+Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md) · [exploitation (cron, systemd)](docs/exploitation.md)
 · English: [tutorial](docs/en/tutorial.md) · [coming from bash](docs/en/from-bash.md)
 
 ## La syntaxe en 8 règles
@@ -367,6 +368,7 @@ needs {
 | `write <chemin>, …` | lecture et écriture sous ces chemins |
 | `run a, b` | programmes externes autorisés (`*` = tous) |
 | `net` | réseau ouvert pour les programmes externes (fermé sinon) |
+| `web site.com, …` | requêtes `http` vers ces sites seulement |
 | `env A, B` | variables d'environnement transmises en plus du minimum (`*` = toutes) |
 | `time 30s` | durée maximale du script ; au-delà, tout s'arrête (même dans un `try`) |
 | `memory 512mb` | mémoire maximale de chaque programme externe (Linux et Windows) |
@@ -381,6 +383,8 @@ L'ancienne forme sur une ligne (`needs: fs.read ~/docs, proc.exec [git], net.non
 **`vxs check script.vxs`** analyse le script sans l'exécuter : variables inconnues, fonctions mal appelées, commandes introuvables, chemins ou programmes non couverts par `needs`. Il propose le bloc `needs` exact. `--json` donne le même résultat pour les éditeurs.
 
 **Scripts de confiance.** `vxs trust script.vxs` enregistre l'empreinte SHA-256 du script. Ensuite, s'il est modifié, VXS refuse de l'exécuter. Avec `--require-trust` (ou `VXS_REQUIRE_TRUST=1`), seuls les scripts validés s'exécutent. `vxs trusted` les liste, `vxs untrust` en retire un.
+
+La liste (`~/.local/state/vxs/trusted.json`) appartient à l'utilisateur : elle protège d'une modification par erreur ou par un autre compte, pas d'un script qui tourne avec vos droits complets (`needs all` ou sans `needs`) et qui pourrait y ajouter une empreinte. Sur un serveur, combinez-la avec `VXS_STRICT=1`, des scripts appartenant à root et non modifiables par l'utilisateur qui les lance.
 
 Dans un script qui déclare `needs`, VXS vérifie lui-même ses commandes intégrées. Il confine en plus chaque programme externe avec **Landlock** :
 - Lecture et exécution autorisées dans les dossiers système (`/usr`, `/etc`, `/lib`…).
@@ -505,7 +509,6 @@ script lu (et signé par `vxs trust`).
 - Les sockets Unix restent permises aux programmes confinés (Landlock et seccomp ne les filtrent pas par chemin).
 - `fs.read` limite aussi la lecture des programmes externes, mais ceux-ci peuvent toujours lire les dossiers système (`/etc` compris).
 - En `--dry-run`, une lecture qui dépend d'une écriture simulée échoue. Par exemple, `ls` d'un dossier dont la création a seulement été simulée.
-- Pas de contrôle des tâches (Ctrl-Z, `bg`, `fg`).
 - Sous Windows, dans `!a -> !b`, un programme qui écrit encore alors que le suivant a fini de lire est compté comme un échec.
 - L'interpolation n'accepte que des variables.
 - `http` n'utilise pas `NO_PROXY`.

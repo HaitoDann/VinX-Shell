@@ -50,7 +50,7 @@
     "body": [
       "try {",
       "    $1",
-      "} catch {",
+      "} catch err {",
       "    print \"erreur : \\$err.message\"",
       "}"
     ]

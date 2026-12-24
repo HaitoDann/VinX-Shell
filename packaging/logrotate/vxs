@@ -1,0 +1,11 @@
+# Journaux d'audit de VXS (un par utilisateur, mode 600).
+# copytruncate garde le fichier, ses droits et son propriétaire.
+/root/.local/state/vxs/audit.log /home/*/.local/state/vxs/audit.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

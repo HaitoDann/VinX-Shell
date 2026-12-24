@@ -33,6 +33,7 @@ pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe",
     "mkdir", "rm", "cp", "mv", "save", "open", "from", "to", "error", "exit", "sandbox", "help",
     "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call", "wasm", "setenv",
+    "lock",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -47,6 +48,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "length" => length,
         "call" => call,
         "setenv" => setenv,
+        "lock" => lock,
         "wasm" => crate::wasm::wasm,
         "lines" => lines,
         "trim" => trim,
@@ -691,6 +693,51 @@ fn setenv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     std::env::set_var(name, &text);
     it.refresh_env_pub();
     Ok(Value::Nothing)
+}
+
+/// `lock nom` : un seul lancement à la fois (cron, systemd). Le verrou est
+/// gardé jusqu'à la fin du script, et relâché par le système même si VXS
+/// est tué ; un second lancement s'arrête avec une erreur.
+fn lock(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("lock", args, &[])?;
+    let [(Value::String(name), ns)] = vals.as_slice() else {
+        return Err(VxsError::new(ErrorKind::Syntax, "usage : lock nom"));
+    };
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+        || name.starts_with('.')
+    {
+        return Err(VxsError::at(
+            ErrorKind::Syntax,
+            format!("nom de verrou invalide `{name}` (lettres, chiffres, - _ .)"),
+            *ns,
+        ));
+    }
+    let dir = crate::platform::state_dir()
+        .ok_or_else(|| VxsError::new(ErrorKind::Io, "dossier d'état introuvable"))?
+        .join("locks");
+    std::fs::create_dir_all(&dir).map_err(|e| crate::error::io_error(&dir, &e))?;
+    let path = dir.join(format!("{name}.lock"));
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| crate::error::io_error(&path, &e))?;
+    match f.try_lock() {
+        Ok(()) => {
+            it.locks.push(f);
+            Ok(Value::Nothing)
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Err(VxsError::at(
+            ErrorKind::Command,
+            format!("`{name}` est déjà verrouillé : une autre exécution est en cours"),
+            *ns,
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(crate::error::io_error(&path, &e)),
+    }
 }
 
 #[cfg(test)]

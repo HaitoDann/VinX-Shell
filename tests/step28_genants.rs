@@ -168,3 +168,35 @@ print $env.VXS_TEST_X"#,
     assert!(err_of("mv ./f ./absent/", d.path()).contains("mkdir"));
     assert!(d.path().join("f").exists());
 }
+
+#[test]
+fn lock_une_seule_execution() {
+    let d = tempfile::tempdir().unwrap();
+    let state = d.path().join("etat");
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_vxs"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut dirs = vec![bin];
+    dirs.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(dirs).unwrap();
+    let run = |code: &str| {
+        Command::new(env!("CARGO_BIN_EXE_vxs"))
+            .args(["-c", code])
+            .current_dir(d.path())
+            .env("XDG_STATE_HOME", &state)
+            .env("LOCALAPPDATA", &state)
+            .env("VXS_LANG", "fr")
+            .env("PATH", path.clone())
+            .output()
+            .unwrap()
+    };
+    let o = run("lock essai\n!vxs -c \"lock essai\"");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("déjà verrouillé"), "{err}");
+    // le verrou est relâché à la fin : un nouveau lancement passe
+    assert!(run("lock essai").status.success());
+    assert!(!run("lock ../x").status.success());
+}

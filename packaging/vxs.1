@@ -3,39 +3,143 @@
 vxs \- VinX Shell, shell sécurisé à valeurs typées
 .SH SYNOPSIS
 .B vxs
+[\fIoptions\fR] [\fIscript.vxs\fR [\fIargs\fR...]]
 .br
 .B vxs
-[\fB\-\-dry\-run\fR] [\fB\-\-require\-trust\fR] \fIscript.vxs\fR [\fIargs\fR...]
+[\fIoptions\fR] \fB\-c\fR \fIcode\fR
 .br
-.B vxs \-c
-\fIcode\fR
-.br
-.B vxs check
-\fIscript.vxs\fR
-.br
-.B vxs ide
-[\fIscript.vxs\fR]
+.B vxs
+\fIcommande\fR [\fIarguments\fR]
 .SH DESCRIPTION
 VXS est le shell de VinX OS. Les valeurs sont typées (taille, date, durée,
-chemin, tables), toute erreur arrête le script sauf si elle est gérée, et
-chaque script peut déclarer ses permissions dans un bloc \fBneeds\fR.
-Les actions qui modifient le système sont journalisées, et \fB\-\-dry\-run\fR
-les affiche sans les faire.
+chemin, tables), toute erreur arrête le script sauf si elle est gérée
+(\fBtry\fR, \fB?\fR, \fB??\fR), et chaque script peut déclarer ses permissions
+dans un bloc \fBneeds\fR. Les actions qui modifient le système sont
+journalisées, et \fB\-\-dry\-run\fR les affiche sans les faire.
 .PP
-Dans le shell, tapez \fBhelp\fR pour l'aide complète en français.
+Sans argument, \fBvxs\fR lance le shell interactif. Tapez \fBhelp\fR pour
+l'aide complète, \fBhelp\fR \fIcommande\fR pour une commande.
 .SH OPTIONS
+Les options se placent avant le script.
 .TP
 .B \-\-dry\-run
-Affiche les actions qui modifient le système sans les faire.
+Affiche les actions qui modifient le système sans les faire. Le script peut
+le savoir avec \fB$vxs.dry_run\fR.
 .TP
 .B \-\-require\-trust
 Refuse les scripts qui n'ont pas été validés par \fBvxs trust\fR.
 .TP
+.B \-\-profile
+Affiche à la fin le temps passé sur chaque ligne.
+.TP
+.B \-\-step
+Pas à pas : montre chaque instruction et les variables.
+.TP
+.B \-\-no\-config
+Shell interactif sans fichier de configuration (secours).
+.TP
 .B \-l, \-\-login
-Shell de connexion (accepté pour \fBchsh\fR et \fBsu \-l\fR).
+Shell de connexion : reprend les variables de \fI/etc/profile\fR et
+\fI~/.profile\fR.
 .TP
 .B \-c \fIcode\fR
-Exécute le code donné.
+Exécute le code donné. Reçue par ssh, une commande écrite pour sh
+(\fB&&\fR, \fB||\fR, redirections, \fB$HOME\fR...) est confiée à \fI/bin/sh\fR.
+.TP
+.B \-h, \-\-help
+Affiche l'aide.
+.TP
+.B \-V, \-\-version
+Affiche la version.
+.SH COMMANDES
+.TP
+.B vxs check \fIscript.vxs\fR
+Vérifie un script sans l'exécuter (noms, types, droits manquants).
+.TP
+.B vxs ide \fR[\fIscript.vxs\fR]
+Éditeur et console : F5 exécute, F6 simule, F1 aide.
+.TP
+.B vxs trust \fIscript.vxs\fR, \fBvxs untrust\fR \fIscript.vxs\fR, \fBvxs trusted
+Valide un script après relecture (empreinte SHA\-256), retire la validation,
+liste les scripts validés. Un script validé puis modifié est refusé.
+.TP
+.B vxs undo \fR[\fB\-\-list\fR] [\fB\-\-dry\-run\fR]
+Annule la dernière exécution : remet en place les fichiers supprimés ou
+écrasés, gardés dans la corbeille. Toute l'exécution est annulée, y compris
+les sauvegardes qu'elle a créées.
+.TP
+.B vxs build \fIscript.vxs\fR [\fB\-o\fR \fIexe\fR]
+Crée un exécutable autonome contenant VXS, le script et ses modules.
+.TP
+.B vxs convert \fIscript.sh\fR [\fB\-o\fR \fIx.vxs\fR]
+Traduit un script bash ; ce qui n'est pas traduit est gardé en commentaire.
+.TP
+.B vxs add \fIdépôt\fR[\fB@\fIversion\fR], \fBvxs install\fR, \fBvxs remove\fR \fInom\fR, \fBvxs modules
+Gère les modules du projet (\fIvxs_modules/\fR, \fIvxs.lock\fR).
+.TP
+.B vxs chsh \fR[\fB\-\-dry\-run\fR]
+Fait de VXS le shell par défaut, après avoir vérifié qu'il démarre.
+.SH PERMISSIONS
+.nf
+needs {
+    read ~/docs
+    write /var/backups
+    run tar, gzip
+    web api.exemple.com
+    env DEPLOY_ENV
+    time 10min
+    memory 512mb
+}
+.fi
+.PP
+Un script sans \fBneeds\fR a tous les droits ; avec \fBneeds\fR, il n'a que
+ceux\-là (Landlock et seccomp sous Linux). Voir \fBhelp needs\fR.
+.SH "CODES DE SORTIE"
+.TP
+.B 0
+Réussite.
+.TP
+.B 1
+Erreur (programme en échec, fichier introuvable, erreur de type,
+\fBerror\fR...).
+.TP
+.B 2
+Erreur de syntaxe.
+.TP
+.B 3
+Permission refusée (\fBneeds\fR, mode strict, script non validé).
+.TP
+.B 4
+Durée \fBtime\fR dépassée.
+.TP
+.B 130
+Interrompu par Ctrl\-C.
+.PP
+\fBexit\fR \fIN\fR choisit le code.
+.SH ENVIRONNEMENT
+.TP
+.B VXS_STRICT=1
+Refuse tout script (y compris \fB\-c\fR et l'entrée standard) sans \fBneeds\fR.
+.TP
+.B VXS_REQUIRE_TRUST=1
+Comme \fB\-\-require\-trust\fR.
+.TP
+.B VXS_AUDIT_LOG
+Chemin du journal d'audit.
+.TP
+.B VXS_LANG=fr\fR|\fBen
+Langue des messages (sinon \fBLC_ALL\fR, \fBLC_MESSAGES\fR, \fBLANG\fR ;
+français si aucune n'est définie).
+.TP
+.B VXS_UNDO=0
+Désactive la corbeille de \fBvxs undo\fR.
+.TP
+.B VXS_TRASH_DAYS\fR, \fBVXS_TRASH_MAX\fR, \fBVXS_TRASH_RUNS\fR, \fBVXS_TRASH_DIR
+Durée (7 jours), taille (1gb), nombre d'exécutions (50) et dossier de la
+corbeille.
+.TP
+.B VXS_VM=0
+Désactive la machine virtuelle (tout passe par l'interpréteur).
 .SH FICHIERS
 .TP
 .I /etc/vxs/config.vxs
@@ -45,18 +149,38 @@ Configuration commune, chargée au démarrage du shell interactif.
 Configuration personnelle (fonction \fBprompt()\fR, fonctions, variables).
 .TP
 .I ~/.local/state/vxs/audit.log
-Journal d'audit des actions qui modifient le système.
+Journal d'audit (JSON Lines, mode 600). Rotation : \fI/etc/logrotate.d/vxs\fR.
+.TP
+.I ~/.local/state/vxs/trusted.json
+Scripts validés. Ce fichier appartient à l'utilisateur.
+.TP
+.I ~/.local/state/vxs/trash
+Corbeille de \fBvxs undo\fR.
+.TP
+.I ~/.local/state/vxs/locks
+Verrous pris par \fBlock\fR.
 .SH EXEMPLES
 .nf
 ls ~ \-> sort .size \-\-desc \-> first 5
 open ventes.csv \-> group\-by .ville \-> each { .group }
 vxs \-\-dry\-run nettoyage.vxs
 .fi
+.PP
+Tâche cron qui ne tourne qu'une fois à la fois :
+.nf
+# crontab \-e
+15 3 * * *  /usr/bin/vxs /opt/scripts/sauvegarde.vxs
+# dans sauvegarde.vxs
+lock sauvegarde
+.fi
+.PP
+Voir \fI/usr/share/doc/vxs/exploitation.md\fR pour systemd et la supervision.
 .SH "CHANGER DE SHELL"
 .nf
 chsh \-s /usr/bin/vxs     # utiliser VXS
-chsh \-s /bin/bash        # revenir à bash
+chsh \-s /bin/bash        # revenir à bash (ou votre shell d'origine)
 .fi
-.SH VOIR AUSSI
+.SH "VOIR AUSSI"
 .BR bash (1),
-.BR chsh (1)
+.BR chsh (1),
+.BR logrotate (8)

@@ -1,0 +1,3 @@
+# libyaml est réécrite en Rust (crate unsafe-libyaml) et liée statiquement,
+# comme toute dépendance Rust : il n'y a pas de bibliothèque système à partager.
+vxs: embedded-library libyaml *

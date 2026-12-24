@@ -57,6 +57,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
     ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    ("lock", "lock nom", "Un seul lancement à la fois : le verrou est gardé jusqu'à la fin du script (relâché même si VXS est tué). Un second lancement s'arrête avec une erreur. Pour cron et systemd.", &["lock sauvegarde"]),
     ("setenv", "setenv NOM valeur", "Définit une variable d'environnement pour les programmes lancés ensuite (comme export NOM=valeur en bash). Un script avec needs doit déclarer env NOM ; PATH, LD_* et DYLD_* ne se changent pas dans un script confiné.", &["setenv GIT_PAGER cat", "!git log"]),
     ("call", "call $closure [arguments…]", "Appelle une closure { |x| … } ; l'entrée du pipeline est le premier argument.", &["let double = { |x| $x * 2 }", "call $double 21", "5 -> call $double"]),
     ("wasm", "wasm fichier.wasm fonction [arguments…]", "Appelle une fonction d'un module WebAssembly, dans un bac à sable : le module ne peut que calculer sur des nombres (ni fichiers, ni réseau, ni programmes). Demande read sur le fichier.", &["wasm ./calcul.wasm add 40 2"]),
@@ -188,7 +189,7 @@ Permissions d'un script (facultatif, en tête du script)
       web     api.github.com        accès web à ce site seulement (http)
       env     EDITOR                variables d'environnement transmises en plus du minimum
       time    5min                  durée maximale du script
-      memory  512mb                 mémoire maximale d'un programme externe (Linux)
+      memory  512mb                 mémoire maximale d'un programme externe (Linux et Windows)
   }
   needs all                         tous les droits, dit explicitement
 Sans needs, un script a tous les droits, comme en bash (tout est journalisé).

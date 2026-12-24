@@ -57,11 +57,12 @@ def prompt() {
 ## Comportement comme shell de connexion
 
 - `-l` / `--login` et `-i` sont acceptés (`login`, `su -l`, `sudo -i`).
-- `ssh machine commande` lance `vxs -c "commande"` : une commande simple (`ls`, `uptime`, `scp`, `rsync --server …`) fonctionne. Une commande écrite en syntaxe bash (`a && b`, `$(…)`, redirections) ne fonctionne pas. Dans ce cas, écrivez `ssh machine bash -c '…'`.
-- **Les variables d'environnement** (`PATH`, `LANG`…) viennent de PAM et du programme de connexion. VXS ne lit pas `/etc/profile` ni `~/.profile`, qui sont écrits en syntaxe sh. Si vous y définissez des variables, recopiez-les dans `config.vxs`, ou gardez bash comme shell de connexion et lancez `vxs` depuis le terminal.
+- `ssh machine commande` lance `vxs -c "commande"`. Une commande écrite pour sh est confiée à `/bin/sh` (et inscrite au journal d'audit) : `git`, `scp`, `rsync --server`, et toute ligne qui contient `&&`, `||`, `$(…)`, une redirection (`> fichier`, `2>`), un `|` vers un programme (`ls | grep x`) ou une variable sh (`$HOME`). Le reste est lu comme du VXS (`ssh machine 'ls /var/log | where .size > 1mb'`). En cas de doute, écrivez `ssh machine sh -c '…'`.
+- **Les variables d'environnement** : à la connexion (console, `su -`, ssh interactif), VXS lit `/etc/profile` et `~/.profile` avec `/bin/sh` et reprend les variables qu'ils définissent (`PATH`, `LANG`, `DEPLOY_ENV`…). Comme bash, `ssh machine commande` ne les lit pas.
+
+Pour cron, systemd, les codes de sortie et la rotation du journal : [docs/exploitation.md](docs/exploitation.md).
 
 ## Limites (prévues pour plus tard)
 
-- Pas de contrôle des tâches (Ctrl-Z, `bg`, `fg`, `jobs`).
 - VXS n'est pas compatible POSIX : il ne doit pas remplacer `/bin/sh`.
 - Une seule architecture pour l'instant : amd64. Pour arm64, ajoutez la cible `aarch64-unknown-linux-musl` à la CI.

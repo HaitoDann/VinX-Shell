@@ -5,4 +5,3 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
         remove-shell /usr/bin/vxs
     fi
 fi
-#DEBHELPER#

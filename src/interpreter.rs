@@ -78,6 +78,8 @@ pub(crate) struct Var {
 const MAX_DEPTH: usize = 200;
 
 pub struct Interpreter {
+    /// Verrous pris par `lock`, relâchés à la fin du script.
+    pub(crate) locks: Vec<std::fs::File>,
     scopes: Vec<Scope>,
     /// Variables fournies par l'hôte (`$env`, `$args`), en lecture seule et
     /// visibles partout, y compris dans les fonctions.
@@ -156,6 +158,7 @@ impl Interpreter {
             .map(|(k, v)| (k, Value::String(v)))
             .collect();
         Interpreter {
+            locks: Vec::new(),
             scopes: vec![Scope::new()],
             globals: HashMap::from([("env".to_string(), Value::Record(env))]),
             functions: HashMap::default(),

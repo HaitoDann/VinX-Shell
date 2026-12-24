@@ -3,6 +3,10 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("usage : lock nom", "usage: lock name"),
+    ("nom de verrou invalide `{}` (lettres, chiffres, - _ .)", "invalid lock name `{}` (letters, digits, - _ .)"),
+    ("dossier d'état introuvable", "state folder not found"),
+    ("`{}` est déjà verrouillé : une autre exécution est en cours", "`{}` is already locked: another run is in progress"),
     ("`parse` attend des groupes nommés, ex. (?P<ip>\\\\S+)", "`parse` expects named groups, e.g. (?P<ip>\\\\S+)"),
     ("impossible de lire le champ `{}` d'un texte", "cannot read field `{}` of a text"),
     ("pour coller du texte après une variable, écrivez {}", "to glue text after a variable, write {}"),
