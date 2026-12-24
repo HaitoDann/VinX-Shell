@@ -160,6 +160,15 @@ impl Value {
                 .iter()
                 .find(|(k, _)| k == field)
                 .map(|(_, v)| v.clone())
+                .or_else(|| {
+                    // `.ext`, `.stem`, `.parent` d'une ligne de `ls` : tirés de `.path`
+                    match fields.iter().find(|(k, _)| k == "path") {
+                        Some((_, Value::Path(p))) if matches!(field, "ext" | "stem" | "parent") => {
+                            path_field(p, field)
+                        }
+                        _ => None,
+                    }
+                })
                 .ok_or_else(|| {
                     let known: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
                     let hint = crate::suggest::hint(field, &known, ".");
@@ -197,6 +206,21 @@ impl Value {
             }
             Value::List(items) => Ok(Value::List(
                 items.iter().map(|v| v.get(field)).collect::<Result<_>>()?,
+            )),
+            Value::Path(p) => path_field(p, field).ok_or_else(|| {
+                VxsError::new(
+                    ErrorKind::Name,
+                    format!(
+                        "un chemin n'a pas de champ `{field}` (champs : name, stem, ext, parent)"
+                    ),
+                )
+            }),
+            Value::String(_) => Err(VxsError::new(
+                ErrorKind::Type,
+                format!(
+                    "impossible de lire le champ `{field}` d'un texte ; pour coller du texte après une variable, écrivez {}",
+                    format_args!("\"${{x}}.{field}\"")
+                ),
             )),
             other => Err(VxsError::new(
                 ErrorKind::Type,
@@ -560,6 +584,22 @@ impl Value {
     }
 }
 
+/// Champs d'un chemin : `name` (a.tar.gz), `stem` (a.tar), `ext` (gz, en
+/// minuscules, sans point ; vide s'il n'y en a pas), `parent`.
+pub fn path_field(p: &std::path::Path, field: &str) -> Option<Value> {
+    let s = |o: Option<&std::ffi::OsStr>| {
+        o.map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    Some(match field {
+        "name" => Value::String(s(p.file_name())),
+        "stem" => Value::String(s(p.file_stem())),
+        "ext" => Value::String(s(p.extension()).to_lowercase()),
+        "parent" => Value::Path(p.parent().map(|x| x.to_path_buf()).unwrap_or_default()),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,7 +714,15 @@ impl Value {
             Value::Size(b) => J::from(*b),
             Value::String(s) => J::String(s.clone()),
             Value::Path(p) => J::String(p.to_string_lossy().into_owned()),
-            Value::Duration(_) | Value::Date(_) => J::String(self.to_string()),
+            Value::Duration(_) => J::String(self.to_string()),
+            // ISO 8601 avec secondes et fuseau : lisible par tous les outils
+            Value::Date(d) => {
+                use chrono::TimeZone;
+                match chrono::Local.timestamp_opt(*d, 0).earliest() {
+                    Some(t) => J::String(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)),
+                    None => J::String(self.to_string()),
+                }
+            }
             Value::List(l) => J::Array(l.iter().map(|v| v.to_json_with(expose)).collect()),
             Value::Record(r) => J::Object(
                 r.iter()

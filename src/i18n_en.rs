@@ -3,6 +3,18 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("`parse` attend des groupes nommés, ex. (?P<ip>\\\\S+)", "`parse` expects named groups, e.g. (?P<ip>\\\\S+)"),
+    ("impossible de lire le champ `{}` d'un texte", "cannot read field `{}` of a text"),
+    ("pour coller du texte après une variable, écrivez {}", "to glue text after a variable, write {}"),
+    ("le dossier {} n'existe pas : créez-le d'abord (mkdir {} --parents)", "the folder {} does not exist: create it first (mkdir {} --parents)"),
+    ("http {} {} : code {} (réponse dans $err.body)", "http {} {}: code {} (response in $err.body)"),
+    ("usage : setenv NOM valeur", "usage: setenv NAME value"),
+    ("nom de variable invalide `{}`", "invalid variable name `{}`"),
+    ("`setenv {}` refusé : ajoutez `env {}` dans needs (PATH, LD_* et DYLD_* ne se changent pas dans un script confiné)", "`setenv {}` refused: add `env {}` to needs (PATH, LD_* and DYLD_* cannot change in a confined script)"),
+    ("une variable d'environnement ne peut pas contenir de caractère nul", "an environment variable cannot contain a null character"),
+    ("`in` attend une liste, un texte ou un record à droite, reçu {}", "`in` expects a list, a text or a record on the right, got {}"),
+    ("un chemin n'a pas de champ `{}` (champs : name, stem, ext, parent)", "a path has no field `{}` (fields: name, stem, ext, parent)"),
+    ("type inconnu `{}` (types : int, float, string, size, duration, date, path)", "unknown type `{}` (types: int, float, string, size, duration, date, path)"),
     ("champ `{}` absent ({} champs){}", "field `{}` missing ({} fields){}"),
     ("`save` n'a rien reçu : `print` affiche sans rien transmettre ; écrivez \"texte\" -> save fichier (ou \"\" -> save fichier pour un fichier vide)", "`save` received nothing: `print` displays without passing anything on; write \"text\" -> save file (or \"\" -> save file for an empty file)"),
     ("`{}` est une commande : pour utiliser son résultat dans un calcul, mettez-la entre parenthèses, ex. ({} … -> length)", "`{}` is a command: to use its result in a calculation, put it in parentheses, e.g. ({} … -> length)"),

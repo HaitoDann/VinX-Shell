@@ -92,3 +92,79 @@ fn champ_absent_d_un_gros_record() {
         "{e}"
     );
 }
+
+fn out_of(code: &str, dir: &std::path::Path) -> String {
+    let (ok, out, err) = vxs(&["-c", code], dir);
+    assert!(ok, "a échoué : {code}\n{err}");
+    out
+}
+
+#[test]
+fn chemins_extension_et_comparaison() {
+    let d = tempfile::tempdir().unwrap();
+    for f in ["a.PDF", "b.jpg", "c.txt"] {
+        std::fs::write(d.path().join(f), "x").unwrap();
+    }
+    let o = out_of(
+        r#"print (ls . -> where .ext in ["pdf", "jpg"] -> length)
+let p = ./x/arch.tar.gz
+print $p.name $p.stem $p.ext
+print ((ls . -> where .name == "a.PDF" -> first).path == "./a.PDF")
+print ("a" -> into path -> describe)
+print (2 in [1, 2]) ("ab" in "xaby")"#,
+        d.path(),
+    );
+    assert_eq!(o, "2\narch.tar.gz arch.tar gz\ntrue\npath\ntrue true\n");
+}
+
+#[test]
+fn try_valeur_print_err_et_comptages() {
+    let d = tempfile::tempdir().unwrap();
+    let (ok, out, err) = vxs(
+        &[
+            "-c",
+            r#"let r = try { error "x" } catch e { 0 }
+print $r (try { 5 } catch e { 0 })
+print --err attention
+print (["a", "b", "a"] -> uniq --count -> sort .count --desc -> first).count
+print (["a", "b", "a"] -> group-by -> length)
+print ([] -> sum .size)
+print (["1.2.3.4 200"] -> parse "(?P<ip>[^ ]+) (?P<code>[0-9]+)" -> first).code
+print ({d: now} -> to json --compact -> matches "T[0-9:]{8}")"#,
+        ],
+        d.path(),
+    );
+    assert!(ok, "{err}");
+    assert_eq!(out, "0 5\n2\n2\n0 B\n200\ntrue\n");
+    assert!(err.contains("attention"));
+}
+
+#[test]
+fn erreurs_structurees_codes_et_setenv() {
+    let d = tempfile::tempdir().unwrap();
+    let o = out_of(
+        r#"try { ls ./absent } catch e { print ($e.path -> describe) }
+try { !false } catch e { print $e.code }
+setenv VXS_TEST_X bonjour
+print $env.VXS_TEST_X"#,
+        d.path(),
+    );
+    assert_eq!(o, "path\n1\nbonjour\n");
+    let code = |c: &str| {
+        Command::new(env!("CARGO_BIN_EXE_vxs"))
+            .args(["-c", c])
+            .current_dir(d.path())
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(code("error \"x\""), Some(1));
+    assert_eq!(code("let x = ("), Some(2));
+    assert_eq!(code("needs {\n    read .\n}\nsetenv PATH /tmp"), Some(3));
+    assert_eq!(code("needs {\n    time 50ms\n}\nsleep 2s"), Some(4));
+    assert!(err_of("let s = \"a\"\nprint \"$s.tar.gz\"", d.path()).contains("${x}.tar"));
+    std::fs::write(d.path().join("f"), "x").unwrap();
+    assert!(err_of("mv ./f ./absent/", d.path()).contains("mkdir"));
+    assert!(d.path().join("f").exists());
+}

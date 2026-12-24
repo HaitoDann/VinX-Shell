@@ -3,7 +3,7 @@
 /// (nom, usage, description, exemples)
 pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("each", "… -> each [--parallel [n]] [nom] { … }", "Exécute le bloc pour chaque élément ($it, ou le nom choisi) ; renvoie la liste des résultats. Avec --parallel, n éléments sont traités en même temps (par défaut : un par cœur) ; affichages et résultats restent dans l'ordre, la première erreur arrête tout, et les variables extérieures ne peuvent pas être modifiées.", &["ls . -> each { print .name }", "[1, 2, 3] -> each n { $n * 2 }", "$sites -> each --parallel 4 { http get $it }"]),
-    ("print", "print valeur…", "Affiche ses arguments séparés par un espace ; sans argument, affiche l'entrée du pipeline.", &["print \"Bonjour $nom\"", "ls . -> print"]),
+    ("print", "print valeur… [--err]", "Affiche ses arguments séparés par un espace ; sans argument, affiche l'entrée du pipeline. --err écrit sur la sortie d'erreur (comme echo … >&2).", &["print \"Bonjour $nom\"", "ls . -> print", "print --err \"attention : disque presque plein\""]),
     ("ls", "ls [chemin] [--all] [--recursive]", "Liste un dossier : une liste de records {name, type, size, modified, path} ; modified est une date (heure locale). --all inclut les fichiers cachés ; --recursive parcourt les sous-dossiers (name devient le chemin relatif, les liens ne sont pas suivis). Un motif (`*.jpg`, `rapport-?.txt`) filtre le dossier ; un fichier donne sa seule ligne.", &["ls ~/docs", "ls *.jpg", "ls . -> where .size > 1mb"]),
     ("history", "history [n] [--here] [--failed]", "L'historique structuré du REPL : une liste de {date, command, dir, duration, status} (status 0 = réussie). n : les n dernières ; --here : celles lancées dans ce dossier ; --failed : celles qui ont échoué. Les secrets y sont masqués.", &["history 20", "history --failed -> select .date .command .status", "history -> where .duration > 10s"]),
     ("jobs", "jobs", "Les tâches du REPL suspendues par Ctrl-Z ou laissées en arrière-plan : une liste de {id, state, command, pid}. Linux seulement (la console Windows ne sait pas suspendre un programme).", &["jobs", "jobs -> where .state == \"suspendu\""]),
@@ -30,7 +30,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("save", "… -> save fichier [--append] [--force]", "Écrit l'entrée dans un fichier. Le texte est écrit tel quel ; une valeur est encodée selon l'extension (.json, .csv, .yaml, .toml). Demande write. Journalisé.", &["ls . -> select .name .size -> save ./liste.csv"]),
     ("open", "open fichier [--raw]", "Lit un fichier : .json, .csv, .tsv, .toml, .yaml/.yml sont décodés, le reste donne du texte (--raw : toujours du texte). Demande read.", &["let conf = open ./conf.toml", "open ./ventes.csv -> sum .montant"]),
     ("from", "… -> from json|csv|tsv|toml|yaml", "Décode du texte dans ce format.", &["'{\"a\": 1}' -> from json"]),
-    ("to", "… -> to json|csv|tsv|toml|yaml", "Encode une valeur dans ce format.", &["{nom: \"vxs\"} -> to json"]),
+    ("to", "… -> to json|csv|tsv|toml|yaml [--compact]", "Encode une valeur dans ce format. --compact : JSON sur une seule ligne. Les dates sont écrites en ISO 8601 (2026-12-24T09:00:00+01:00).", &["{nom: \"vxs\"} -> to json", "{t: now, etat: \"ok\"} -> to json --compact -> save ./metriques.jsonl --append"]),
     ("error", "error message…", "Lève une erreur (attrapable par try).", &["if $n < 0 { error \"n doit être positif\" }"]),
     ("exit", "exit [code]", "Termine le script (code 0 à 255).", &["exit 1"]),
     ("sandbox", "sandbox", "État du confinement des programmes externes (Landlock sous Linux).", &["print (sandbox)"]),
@@ -45,6 +45,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("starts-with", "… -> starts-with texte", "Vrai si le texte commence ainsi.", &["\"IMG_001.jpg\" -> starts-with \"IMG\""]),
     ("ends-with", "… -> ends-with texte", "Vrai si le texte finit ainsi.", &["ls . -> where (.name -> ends-with \".pdf\")"]),
     ("matches", "… -> matches regex", "Vrai si le texte correspond à l'expression régulière.", &["$date -> matches '^\\d{4}-\\d\\d-\\d\\d$'"]),
+    ("parse", "… -> parse \"(?P<nom>…)…\"", "Découpe chaque ligne avec des groupes nommés : un record par ligne (null si la ligne ne correspond pas). Les champs sont du texte : convertissez avec into int.", &["open acces.log -> lines -> parse \"(?P<ip>\\\\S+) .* (?P<code>\\\\d{3})$\" -> where $in != null -> group-by .code"]),
     ("find", "… -> find regex", "Toutes les correspondances (ou le premier groupe ( ) de chacune).", &["open ./log.txt -> find 'ERREUR: (.*)'"]),
     // ---- nombres ----
     ("sum", "… -> sum [.champ]", "Somme de nombres, tailles ou durées.", &["[1, 2, 3] -> sum", "ls . -> sum .size"]),
@@ -56,6 +57,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
     ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    ("setenv", "setenv NOM valeur", "Définit une variable d'environnement pour les programmes lancés ensuite (comme export NOM=valeur en bash). Un script avec needs doit déclarer env NOM ; PATH, LD_* et DYLD_* ne se changent pas dans un script confiné.", &["setenv GIT_PAGER cat", "!git log"]),
     ("call", "call $closure [arguments…]", "Appelle une closure { |x| … } ; l'entrée du pipeline est le premier argument.", &["let double = { |x| $x * 2 }", "call $double 21", "5 -> call $double"]),
     ("wasm", "wasm fichier.wasm fonction [arguments…]", "Appelle une fonction d'un module WebAssembly, dans un bac à sable : le module ne peut que calculer sur des nombres (ni fichiers, ni réseau, ni programmes). Demande read sur le fichier.", &["wasm ./calcul.wasm add 40 2"]),
     ("sqrt", "… -> sqrt", "Racine carrée.", &["16 -> sqrt"]),
@@ -74,10 +76,10 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("choose", "liste -> choose \"Titre\"", "Affiche un menu numéroté et renvoie l'élément choisi.", &["let f = (ls *.txt -> choose \"Quel fichier ?\")"]),
     // ---- listes ----
     ("reverse", "… -> reverse", "Inverse une liste (ou un texte).", &["ls . -> sort .size -> reverse"]),
-    ("uniq", "… -> uniq [.champ]", "Retire les doublons, en gardant le premier.", &["[1, 1, 2] -> uniq"]),
+    ("uniq", "… -> uniq [.champ] [--count]", "Retire les doublons, en gardant le premier. --count compte chaque valeur : une liste de {value, count} (comme sort | uniq -c).", &["[1, 1, 2] -> uniq", "open acces.log -> lines -> uniq --count -> sort .count --desc"]),
     ("last", "… -> last [n]", "Dernier élément, ou les n derniers.", &["ls . -> sort .modified -> last 3"]),
     ("skip", "… -> skip [n]", "Saute les n premiers éléments (1 par défaut).", &["open ./data.csv --raw -> lines -> skip 1"]),
-    ("group-by", "… -> group-by .champ", "Regroupe par valeur du champ : une liste de {group, count, items}.", &["ls . -> group-by .type"]),
+    ("group-by", "… -> group-by [.champ]", "Regroupe par valeur du champ (ou par valeur, sans champ) : une liste de {group, count, items}.", &["ls . -> group-by .type", "[\"a\", \"b\", \"a\"] -> group-by"]),
     // ---- dates et conversions ----
     ("date", "date texte", "Lit une date : 2026-03-01, 2026-03-01 14:30, 2026-03-01T14:30:00Z.", &["date \"2026-03-01\"", "ls . -> where .modified > (date \"2026-01-01\")"]),
     ("format-date", "… -> format-date motif", "Écrit une date : %d jour, %m mois, %Y année, %H heure, %M minute, %A jour de la semaine.", &["now -> format-date \"%d/%m/%Y %H:%M\""]),
@@ -217,7 +219,7 @@ Fonctions
   copier ./a ./b --force --max 3
 Paramètre = valeur : facultatif. --nom : interrupteur (vrai s'il est donné).
 --nom: type = valeur : option avec valeur.
-Une fonction ne voit que ses paramètres, $in, $env, $args et $vxs ({version, os, dry_run, script_dir}).
+Une fonction ne voit que ses paramètres, $in, $env, $args et $vxs ({version, os, dry_run, script_dir}), $script_dir.
 Appel d'une fonction : `ma-fonction a b`, ou `(ma-fonction a b)` dans une expression.
 Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing.",
     ),

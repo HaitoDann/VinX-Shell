@@ -270,11 +270,18 @@ fn http(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
             ]));
         }
         if status >= 400 {
-            let extrait: String = body.to_string().chars().take(200).collect();
-            return Err(VxsError::new(
+            // le corps de la réponse va dans `$err.body`, pas dans le message
+            // (qui est écrit dans le journal d'audit)
+            let mut e = VxsError::new(
                 ErrorKind::Command,
-                format!("http {method} {url_text} : code {status}\n{extrait}"),
-            ));
+                format!("http {method} {url_text} : code {status} (réponse dans $err.body)"),
+            );
+            e.payload = Some(Box::new(Value::Record(vec![
+                ("status".into(), Value::Int(status as i64)),
+                ("url".into(), Value::String(url_text.to_string())),
+                ("body".into(), body),
+            ])));
+            return Err(e);
         }
         Ok(body)
     };

@@ -107,3 +107,8 @@ les mainteneurs voient le message.
 Indiquez la version (`vxs -V`), le système, et si possible un script court qui
 montre le problème. Une faille confirmée est corrigée dans une version
 corrective, documentée dans ce fichier et signalée en tête du CHANGELOG.
+
+## `setenv` et erreurs `http` (décembre 2026)
+
+- `setenv NOM valeur` modifie l'environnement des programmes lancés ensuite. Dans un script confiné (`needs`), le nom doit être déclaré par `env NOM`, et `PATH`, `LD_*`, `DYLD_*` sont toujours refusés : sinon un script autorisé à lancer `git` pourrait faire exécuter un autre programme sous ce nom, ou charger une bibliothèque piégée. Les noms sont limités à `[A-Za-z0-9_]` et les valeurs ne contiennent pas d'octet nul.
+- Une réponse `http` en erreur (code ≥ 400) ne recopie plus le début du corps dans le message : ce message va dans le journal d'audit, et une réponse peut contenir un jeton. Le corps reste disponible dans `$err.body`.

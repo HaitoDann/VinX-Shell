@@ -220,7 +220,7 @@ impl Checker<'_> {
     }
 
     fn lookup(&self, name: &str) -> Option<bool> {
-        if matches!(name, "env" | "args" | "vxs") {
+        if matches!(name, "env" | "args" | "vxs" | "script_dir") {
             return Some(false);
         }
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
@@ -652,7 +652,7 @@ impl Checker<'_> {
                 .scopes
                 .iter()
                 .flat_map(|s| s.keys().cloned())
-                .chain(["env", "args", "vxs"].map(String::from))
+                .chain(["env", "args", "vxs", "script_dir"].map(String::from))
                 .collect();
             let hint = crate::suggest::hint(name, &known, "$");
             self.diag(

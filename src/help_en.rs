@@ -4,7 +4,7 @@
 /// (command, description)
 pub const DESC: &[(&str, &str)] = &[
     ("each", "Runs the block for each element ($it, or the chosen name); returns the list of results. With --parallel, n elements are processed at the same time (default: one per core); output and results stay in order, the first error stops everything, and outer variables cannot be modified."),
-    ("print", "Prints its arguments separated by a space; without arguments, prints the pipeline input."),
+    ("print", "Prints its arguments separated by a space; without arguments, prints the pipeline input. --err writes to standard error (like echo … >&2)."),
     ("ls", "Lists a folder: a list of records {name, type, size, modified, path}; modified is a date (local time). --all includes hidden files; --recursive walks subfolders (name becomes the relative path, links are not followed). A pattern (`*.jpg`, `report-?.txt`) filters the folder; a file gives its own row."),
     ("history", "The structured REPL history: a list of {date, command, dir, duration, status} (status 0 = success). n: the last n; --here: those run in this folder; --failed: those that failed. Secrets are masked."),
     ("jobs", "REPL jobs suspended with Ctrl-Z or left in the background: a list of {id, state, command, pid}. Linux only (the Windows console cannot suspend a program)."),
@@ -31,7 +31,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("save", "Writes the input to a file. Text is written as is; a value is encoded by extension (.json, .csv, .yaml, .toml). Needs write. Logged."),
     ("open", "Reads a file: .json, .csv, .tsv, .toml, .yaml/.yml are decoded, the rest gives text (--raw: always text). Needs read."),
     ("from", "Decodes text in this format."),
-    ("to", "Encodes a value in this format."),
+    ("to", "Encodes a value in this format. --compact: JSON on a single line. Dates are written in ISO 8601 (2026-12-24T09:00:00+01:00)."),
     ("error", "Raises an error (catchable with try)."),
     ("exit", "Ends the script (code 0 to 255)."),
     ("sandbox", "State of the confinement of external programs (Landlock on Linux)."),
@@ -45,6 +45,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("starts-with", "True if the text starts this way."),
     ("ends-with", "True if the text ends this way."),
     ("matches", "True if the text matches the regular expression."),
+    ("parse", "Splits each line with named groups: one record per line (null when the line does not match). Fields are text: convert with into int."),
     ("find", "All matches (or the first group ( ) of each)."),
     ("sum", "Sum of numbers, sizes or durations."),
     ("avg", "Average."),
@@ -55,6 +56,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("disk", "Space of the disk holding the path: {total, free, used, percent}."),
     ("range", "Integers from start to end included, produced on demand (stream): range 1 1000000000 -> first 3 is immediate."),
     ("round", "Rounds a number."),
+    ("setenv", "Sets an environment variable for the programs run afterwards (like export NAME=value in bash). A script with needs must declare env NAME; PATH, LD_* and DYLD_* cannot change in a confined script."),
     ("call", "Calls a closure { |x| … }; the pipeline input is the first argument."),
     ("wasm", "Calls a function of a WebAssembly module, in a sandbox: the module can only compute on numbers (no files, network or programs). Needs read on the file."),
     ("sqrt", "Square root."),
@@ -72,10 +74,10 @@ pub const DESC: &[(&str, &str)] = &[
     ("confirm", "Asks yes/no (no by default). Returns a boolean."),
     ("choose", "Shows a numbered menu and returns the chosen element."),
     ("reverse", "Reverses a list (or a text)."),
-    ("uniq", "Removes duplicates, keeping the first."),
+    ("uniq", "Removes duplicates, keeping the first. --count counts each value: a list of {value, count} (like sort | uniq -c)."),
     ("last", "Last element, or the last n."),
     ("skip", "Skips the first n elements (1 by default)."),
-    ("group-by", "Groups by field value: a list of {group, count, items}."),
+    ("group-by", "Groups by field value (or by value, without a field): a list of {group, count, items}."),
     ("date", "Reads a date: 2026-03-01, 2026-03-01 14:30, 2026-03-01T14:30:00Z."),
     ("format-date", "Writes a date: %d day, %m month, %Y year, %H hour, %M minute, %A weekday."),
     ("into", "Explicit conversion: int, float, string, size, duration, date."),
@@ -220,7 +222,7 @@ Functions
   copy ./a ./b --force --max 3
 Parameter = value: optional. --name: switch (true if given).
 --name: type = value: option with a value.
-A function only sees its parameters, $in, $env, $args and $vxs ({version, os, dry_run, script_dir}).
+A function only sees its parameters, $in, $env, $args and $vxs ({version, os, dry_run, script_dir}), $script_dir.
 Calling a function: `my-function a b`, or `(my-function a b)` in an expression.
 Types: any, bool, int, float, size, duration, date, string, path, list, record, nothing.",
     ),

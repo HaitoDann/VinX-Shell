@@ -58,6 +58,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "ends-with" => ends_with,
         "matches" => matches,
         "find" => find,
+        "parse" => parse,
         "sum" => sum,
         "avg" => avg,
         "min" => min,
@@ -335,6 +336,43 @@ fn find(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     Ok(Value::List(found))
 }
 
+/// `parse "(?P<ip>\\S+) …"` : chaque texte devient un record des groupes
+/// nommés ; une ligne qui ne correspond pas donne `null`.
+fn parse(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("parse", args, &[])?;
+    let [p] = vals.as_slice() else {
+        return Err(usage("… -> parse \"(?P<nom>…)…\""));
+    };
+    let re = regex(&text_arg("parse", p)?, p.1)?;
+    let names: Vec<&str> = re.capture_names().flatten().collect();
+    if names.is_empty() {
+        return Err(VxsError::at(
+            ErrorKind::Syntax,
+            "`parse` attend des groupes nommés, ex. (?P<ip>\\S+)",
+            p.1,
+        ));
+    }
+    let one = |v: &Value| -> Result<Value> {
+        let s = text_in("parse", v)?;
+        Ok(match re.captures(&s) {
+            Some(c) => Value::Record(
+                names
+                    .iter()
+                    .map(|n| {
+                        let t = c.name(n).map_or("", |m| m.as_str()).to_string();
+                        ((*n).to_string(), Value::String(t))
+                    })
+                    .collect(),
+            ),
+            None => Value::Nothing,
+        })
+    };
+    match input {
+        Value::List(items) => Ok(Value::List(items.iter().map(one).collect::<Result<_>>()?)),
+        v => one(&v),
+    }
+}
+
 // ---------- nombres ----------
 
 fn add(a: &Value, b: &Value) -> Result<Value> {
@@ -398,6 +436,15 @@ fn sum(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("sum", args, &[])?;
     max_args("sum", &vals, 1)?;
     let list = list_in("sum", input)?;
+    // dossier vide : `ls … -> sum .size` reste une taille (0 B), sinon un
+    // `sort` ou une comparaison avec d'autres tailles échouerait
+    if list.is_empty() {
+        if let Some((Value::String(f), _)) = vals.first() {
+            if f.trim_start_matches('.') == "size" {
+                return Ok(Value::Size(0));
+            }
+        }
+    }
     let items = field_values("sum", &list, &vals)?;
     total("sum", &items)
 }
@@ -674,10 +721,28 @@ fn reverse(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
 
 /// `uniq [.champ]` : retire les doublons (en gardant le premier).
 fn uniq(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
-    let (vals, _) = split("uniq", args, &[])?;
+    let (vals, flags) = split("uniq", args, &["count"])?;
     max_args("uniq", &vals, 1)?;
     let items = list_in("uniq", input)?;
     let keys = field_values("uniq", &items, &vals)?.into_owned();
+    // `uniq --count` : comme `sort | uniq -c`, une ligne {value, count} par valeur
+    if flags.iter().any(|f| f == "count") {
+        let mut counts: Vec<(Value, i64)> = Vec::new();
+        for key in keys {
+            match counts.iter_mut().find(|(k, _)| k.equals(&key)) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((key, 1)),
+            }
+        }
+        return Ok(Value::List(
+            counts
+                .into_iter()
+                .map(|(k, n)| {
+                    Value::Record(vec![("value".into(), k), ("count".into(), Value::Int(n))])
+                })
+                .collect(),
+        ));
+    }
     let mut seen: Vec<Value> = Vec::new();
     let mut out = Vec::new();
     for (item, key) in items.into_iter().zip(keys) {
@@ -725,8 +790,8 @@ fn skip(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 /// `group-by .champ` : liste de `{group, count, items}`, dans l'ordre d'apparition.
 fn group_by(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("group-by", args, &[])?;
-    if vals.len() != 1 {
-        return Err(usage("… -> group-by .champ"));
+    if vals.len() > 1 {
+        return Err(usage("… -> group-by [.champ]"));
     }
     let items = list_in("group-by", input)?;
     let keys = field_values("group-by", &items, &vals)?.into_owned();
@@ -843,10 +908,10 @@ fn format_date(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<V
 }
 
 /// `into int|float|string|size|duration|date` : conversion explicite.
-fn into(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+fn into(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
     let (vals, _) = split("into", args, &[])?;
     let [(Value::String(t), ts)] = vals.as_slice() else {
-        return Err(usage("… -> into int|float|string|size|duration|date"));
+        return Err(usage("… -> into int|float|string|size|duration|date|path"));
     };
     let t = t.as_str();
     let fail = |v: &Value| {
@@ -878,13 +943,15 @@ fn into(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
             ("date", Value::Date(d)) => Value::Date(*d),
             ("date", Value::Int(i)) => Value::Date(*i),
             ("date", Value::String(s)) => Value::Date(parse_date(s).ok_or_else(|| fail(v))?),
-            ("int" | "float" | "size" | "duration" | "date", _) => return Err(fail(v)),
+            ("path", Value::Path(p)) => Value::Path(p.clone()),
+            ("path", Value::String(s)) => Value::Path(it.path_from(s)),
+            ("int" | "float" | "size" | "duration" | "date" | "path", _) => return Err(fail(v)),
             _ => {
                 return Err(VxsError::at(
                     ErrorKind::Syntax,
                     format!(
-                        "type inconnu `{t}` (types : int, float, string, size, duration, date)"
-                    ),
+                    "type inconnu `{t}` (types : int, float, string, size, duration, date, path)"
+                ),
                     *ts,
                 ))
             }

@@ -188,6 +188,20 @@ fn src_dst(
     }
     let src = to_path(it, &vals[0].0, vals[0].1)?;
     let dst = to_path(it, &vals[1].0, vals[1].1)?;
+    // `mv x ./archives/` : le `/` final veut dire « dans le dossier » ; s'il
+    // n'existe pas, erreur (sans `/`, le fichier serait renommé `archives`)
+    let raw = vals[1].0.to_string();
+    if (raw.ends_with('/') || raw.ends_with('\\')) && !dst.is_dir() {
+        return Err(VxsError::at(
+            ErrorKind::Io,
+            format!(
+                "le dossier {} n'existe pas : créez-le d'abord (mkdir {} --parents)",
+                dst.display(),
+                raw
+            ),
+            vals[1].1,
+        ));
+    }
     let dst = target(&src, &dst)?;
     if dst.symlink_metadata().is_ok() && !flags.iter().any(|f| f == "force") {
         return Err(VxsError::new(

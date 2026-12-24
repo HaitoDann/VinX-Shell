@@ -945,6 +945,7 @@ impl Interpreter {
                 Op::Bin(o, at) => {
                     let r = stack.pop().unwrap();
                     let l = stack.pop().unwrap();
+                    let (l, r) = self.path_text(o, l, r);
                     stack.push(bin(o, l, r, sp(at))?);
                 }
                 Op::BinSlotConst(o, a, k, at) => {
@@ -953,7 +954,10 @@ impl Interpreter {
                             Some(v) => v,
                             None => bin(o, Value::Int(*x), Value::Int(*y), sp(at))?,
                         },
-                        (l, r) => bin(o, l.clone(), r.clone(), sp(at))?,
+                        (l, r) => {
+                            let (l, r) = self.path_text(o, l.clone(), r.clone());
+                            bin(o, l, r, sp(at))?
+                        }
                     };
                     stack.push(v);
                 }
@@ -963,7 +967,10 @@ impl Interpreter {
                             Some(v) => v,
                             None => bin(o, Value::Int(*x), Value::Int(*y), sp(at))?,
                         },
-                        (l, r) => bin(o, l.clone(), r.clone(), sp(at))?,
+                        (l, r) => {
+                            let (l, r) = self.path_text(o, l.clone(), r.clone());
+                            bin(o, l, r, sp(at))?
+                        }
                     };
                     stack.push(v);
                 }

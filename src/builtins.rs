@@ -32,7 +32,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe",
     "mkdir", "rm", "cp", "mv", "save", "open", "from", "to", "error", "exit", "sandbox", "help",
-    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call", "wasm",
+    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call", "wasm", "setenv",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -46,6 +46,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "first" => first,
         "length" => length,
         "call" => call,
+        "setenv" => setenv,
         "wasm" => crate::wasm::wasm,
         "lines" => lines,
         "trim" => trim,
@@ -121,7 +122,7 @@ pub(crate) fn to_path(it: &Interpreter, v: &Value, span: Span) -> Result<PathBuf
 
 /// `print a b …` : affiche ses arguments ; sans argument, affiche l'entrée.
 fn print(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
-    let (vals, _) = split("print", args, &[])?;
+    let (vals, flags) = split("print", args, &["err"])?;
     let text = if vals.is_empty() {
         input.render()
     } else {
@@ -130,6 +131,11 @@ fn print(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    // `print --err` : sur la sortie d'erreur (comme `echo … >&2`)
+    if flags.iter().any(|f| f == "err") {
+        eprintln!("{}", crate::value::mask(&text));
+        return Ok(Value::Nothing);
+    }
     it.emit(&text)?;
     Ok(Value::Nothing)
 }
@@ -532,8 +538,12 @@ fn from(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
 
 /// `to json|csv|tsv|toml|yaml` : valeur → texte.
 fn to(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
-    let (vals, _) = split("to", args, &[])?;
+    let (vals, flags) = split("to", args, &["compact"])?;
     match vals.as_slice() {
+        // `to json --compact` : sur une seule ligne (JSON Lines, journaux)
+        [(Value::String(f), _)] if f == "json" && flags.iter().any(|x| x == "compact") => Ok(
+            Value::String(serde_json::to_string(&input.to_json()).unwrap_or_default()),
+        ),
         [(Value::String(f), _)] => crate::formats::encode(f, &input).map(Value::String),
         _ => Err(VxsError::new(
             ErrorKind::Syntax,
@@ -639,6 +649,48 @@ fn call(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
         list.insert(0, input);
     }
     it.call_closure(&f, list, span)
+}
+
+/// `setenv NOM valeur` : comme `export NOM=valeur` en bash, pour les
+/// programmes lancés ensuite (et `$env`).
+fn setenv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("setenv", args, &[])?;
+    let [(Value::String(name), ns), (v, _)] = vals.as_slice() else {
+        return Err(VxsError::new(
+            ErrorKind::Syntax,
+            "usage : setenv NOM valeur",
+        ));
+    };
+    let ok_name = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ok_name {
+        return Err(VxsError::at(
+            ErrorKind::Syntax,
+            format!("nom de variable invalide `{name}`"),
+            *ns,
+        ));
+    }
+    if !it.policy.env_settable(name) {
+        let e = VxsError::at(
+            ErrorKind::Permission,
+            format!("`setenv {name}` refusé : ajoutez `env {name}` dans needs (PATH, LD_* et DYLD_* ne se changent pas dans un script confiné)"),
+            *ns,
+        );
+        return it.denied(Err(e)).map(|_| Value::Nothing);
+    }
+    let text = v.expose_text();
+    if text.contains('\0') {
+        return Err(VxsError::new(
+            ErrorKind::Type,
+            "une variable d'environnement ne peut pas contenir de caractère nul",
+        ));
+    }
+    // SAFETY (édition 2021) : appelé depuis le fil du script ; les tâches
+    // parallèles ne modifient pas l'environnement
+    std::env::set_var(name, &text);
+    it.refresh_env_pub();
+    Ok(Value::Nothing)
 }
 
 #[cfg(test)]

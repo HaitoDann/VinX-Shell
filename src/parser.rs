@@ -227,6 +227,7 @@ fn binop(w: &str) -> Option<(BinOp, u8)> {
         "<=" => (BinOp::Le, 4),
         ">" => (BinOp::Gt, 4),
         ">=" => (BinOp::Ge, 4),
+        "in" => (BinOp::In, 4),
         "+" => (BinOp::Add, 5),
         "-" => (BinOp::Sub, 5),
         "*" => (BinOp::Mul, 6),
@@ -469,24 +470,7 @@ impl Parser {
             return self.match_stmt();
         }
         if self.is_word("try") {
-            self.next();
-            let body = self.block()?;
-            let (mut catch_var, mut handler) = (None, None);
-            if matches!(self.peek_past_newlines(), TokenKind::Word(w) if w == "catch") {
-                self.skip_newlines();
-                self.next();
-                if *self.kind() != TokenKind::LBrace {
-                    catch_var = Some(self.ident("nom de la variable d'erreur")?.0);
-                }
-                handler = Some(self.block()?);
-            }
-            let end = self.prev_end();
-            return Ok(Stmt::Try {
-                body,
-                catch_var,
-                handler,
-                span: start.to(Span::new(end, end)),
-            });
+            return self.try_stmt();
         }
         if self.is_word("def") {
             self.next();
@@ -796,6 +780,28 @@ impl Parser {
             then: block,
             otherwise: None,
             span,
+        })
+    }
+
+    #[inline(never)]
+    fn try_stmt(&mut self) -> Result<Stmt> {
+        let start = self.next().span; // `try`
+        let body = self.block()?;
+        let (mut catch_var, mut handler) = (None, None);
+        if matches!(self.peek_past_newlines(), TokenKind::Word(w) if w == "catch") {
+            self.skip_newlines();
+            self.next();
+            if *self.kind() != TokenKind::LBrace {
+                catch_var = Some(self.ident("nom de la variable d'erreur")?.0);
+            }
+            handler = Some(self.block()?);
+        }
+        let end = self.prev_end();
+        Ok(Stmt::Try {
+            body,
+            catch_var,
+            handler,
+            span: start.to(Span::new(end, end)),
         })
     }
 
@@ -1139,11 +1145,11 @@ impl Parser {
                     ));
                 }
                 // `if … { a } else { b }` comme valeur
-                if w == "if" || w == "match" {
-                    let stmt = if w == "if" {
-                        self.if_stmt()?
-                    } else {
-                        self.match_stmt()?
+                if w == "if" || w == "match" || w == "try" {
+                    let stmt = match w.as_str() {
+                        "if" => self.if_stmt()?,
+                        "match" => self.match_stmt()?,
+                        _ => self.try_stmt()?,
                     };
                     let span = span.to(Span::new(self.prev_end(), self.prev_end()));
                     return Ok(Expr::new(ExprKind::If(Box::new(stmt)), span));

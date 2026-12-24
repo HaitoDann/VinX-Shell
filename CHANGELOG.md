@@ -49,6 +49,13 @@ peuvent encore changer avant la version finale.
   - `$x>3` propose d'entourer l'opérateur d'espaces, `if ls … > 3` propose des parenthèses, un `{` jamais fermé montre la ligne où il s'ouvre ;
   - un champ absent d'un gros record (`$env.X`) n'affiche plus des centaines de noms.
 - `save` refuse de créer un fichier vide quand il ne reçoit rien (`print "x" -> save f`) ; `trim ":"` retire les caractères donnés.
+- Langage (retours des testeurs) :
+  - `.ext`, `.stem`, `.name`, `.parent` sur les chemins et les lignes de `ls` ; `x in [..]` ; un chemin se compare à un texte ; `into path` ;
+  - `let n = try { … } catch e { 0 }` ; `$err.path`, `$err.code`, `$err.status`, `$err.body` ;
+  - `print --err`, `uniq --count`, `group-by` sans champ, `parse` (groupes nommés), `setenv`, `$script_dir`, `to json --compact` ;
+  - dates en ISO 8601 dans le JSON ; `[] -> sum .size` vaut `0 B` ;
+  - `mv f ./dossier/` refuse si le dossier n'existe pas (au lieu de renommer) ; `"$x.tar.gz"` conseille `${x}` ;
+  - codes de sortie : 2 syntaxe, 3 permission, 4 délai dépassé (1 pour le reste).
 - `help for`, `help if`, `help let`, `help def`, `help try`, `help while`, `help match` ; le sujet `modules` n'est plus en double.
 
 - Nouveau : `wasm fichier.wasm fonction …` appelle un module WebAssembly dans un bac à sable (aucun accès au système, mémoire et temps limités, droit `read` sur le fichier). Le binaire grossit d'environ 1,2 Mo ; le démarrage ne change pas.

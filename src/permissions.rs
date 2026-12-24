@@ -152,6 +152,22 @@ impl Policy {
     }
 
     /// Une variable d'environnement est-elle visible pour ce script ?
+    /// `setenv NOM …` : un script confiné doit avoir déclaré `env NOM`, et ne
+    /// peut jamais changer `PATH`, `LD_*`, `DYLD_*` (ce qui détournerait les
+    /// programmes autorisés par `run`).
+    pub fn env_settable(&self, name: &str) -> bool {
+        if self.unrestricted {
+            return true;
+        }
+        let upper = name.to_ascii_uppercase();
+        if upper == "PATH" || upper.starts_with("LD_") || upper.starts_with("DYLD_") {
+            return false;
+        }
+        self.caps
+            .iter()
+            .any(|c| matches!(c, Capability::Env(l) if l.iter().any(|v| v == "*" || v == name)))
+    }
+
     pub fn env_allowed(&self, name: &str) -> bool {
         if self.unrestricted {
             return true;

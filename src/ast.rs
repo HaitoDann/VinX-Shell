@@ -203,6 +203,8 @@ pub enum BinOp {
     Or,
     /// `a ?? b` : `b` si `a` est `null` ou en erreur.
     Coalesce,
+    /// `x in [a, b]` : élément d'une liste, morceau d'un texte, clé d'un record.
+    In,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

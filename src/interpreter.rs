@@ -527,12 +527,21 @@ impl Interpreter {
     }
 
     /// `$env` ne montre que les variables autorisées par la politique.
+    pub(crate) fn refresh_env_pub(&mut self) {
+        self.refresh_env();
+    }
+
     fn refresh_env(&mut self) {
         let env: Vec<(String, Value)> = std::env::vars()
             .filter(|(k, _)| self.policy.env_allowed(k))
             .map(|(k, v)| (k, Value::String(v)))
             .collect();
         self.globals.insert("env".into(), Value::Record(env));
+        // `$script_dir` : dossier du script (cron le lance depuis HOME)
+        if let Some(d) = &self.script_dir {
+            let d = std::fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+            self.globals.insert("script_dir".into(), Value::Path(d));
+        }
         // `$vxs` : pour qu'un script s'adapte (système, simulation)
         let os = if cfg!(windows) {
             "windows"
@@ -695,6 +704,19 @@ impl Interpreter {
             ));
         };
         self.call(&f, Value::Nothing, args, span)
+    }
+
+    /// `.path == "./a.txt"` : le texte est lu comme un chemin (relatif au
+    /// dossier courant), sinon la comparaison serait toujours fausse.
+    pub(crate) fn path_text(&self, op: BinOp, l: Value, r: Value) -> (Value, Value) {
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            return (l, r);
+        }
+        match (l, r) {
+            (Value::Path(p), Value::String(s)) => (Value::Path(p), Value::Path(self.path_from(&s))),
+            (Value::String(s), Value::Path(p)) => (Value::Path(self.path_from(&s)), Value::Path(p)),
+            (l, r) => (l, r),
+        }
     }
 
     /// `{ |x| … }` : copie des variables visibles (la plus proche gagne).
@@ -1736,6 +1758,39 @@ impl Interpreter {
     fn last_value(&mut self, last: &Stmt) -> Result<Value> {
         match last {
             Stmt::Pipeline(p) => self.pipeline(p, true),
+            // `let n = try { … } catch e { 0 }` : valeur du bloc qui a fini
+            Stmt::Try {
+                body,
+                catch_var,
+                handler,
+                ..
+            } => {
+                self.scopes.push(Scope::new());
+                let r = self.body_value(body);
+                self.scopes.pop();
+                match r {
+                    Err(e) if !e.kind.is_control() => match handler {
+                        Some(h) => {
+                            let mut scope = Scope::new();
+                            if let Some(v) = catch_var {
+                                scope.insert(
+                                    v.clone(),
+                                    Var {
+                                        value: error_record(&e),
+                                        mutable: false,
+                                    },
+                                );
+                            }
+                            self.scopes.push(scope);
+                            let r = self.body_value(h);
+                            self.scopes.pop();
+                            r
+                        }
+                        None => Ok(Value::Nothing),
+                    },
+                    r => r,
+                }
+            }
             Stmt::If {
                 cond,
                 then,
@@ -2495,6 +2550,7 @@ impl Interpreter {
                                 return Ok(v);
                             }
                         }
+                        let (lv, rv) = self.path_text(*op, lv, rv);
                         binary(*op, lv, rv).map_err(at)?
                     }
                 }
@@ -2607,10 +2663,18 @@ fn cond_value(v: Value, e: &Expr) -> Result<bool> {
 }
 
 fn error_record(e: &VxsError) -> Value {
-    Value::Record(vec![
+    let mut fields = vec![
         ("kind".into(), Value::String(e.kind.label().into())),
         ("message".into(), Value::String(e.message.clone())),
-    ])
+    ];
+    // détails pour décider sans lire le message : `program`/`code` d'un
+    // programme, `status`/`url`/`body` d'une requête http, `path` d'un fichier
+    if let Some(p) = &e.payload {
+        if let Value::Record(extra) = &**p {
+            fields.extend(extra.iter().cloned());
+        }
+    }
+    Value::Record(fields)
 }
 
 /// Vérifie le type d'un paramètre ; une chaîne est acceptée là où un chemin
@@ -2704,6 +2768,22 @@ fn comparable<'a>(l: &'a Value, r: &Value) -> Result<&'a Value> {
 
 fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
     use Value::*;
+    if op == BinOp::In {
+        return Ok(Bool(match (&l, &r) {
+            (_, List(items)) => items.iter().any(|i| i.equals(&l)),
+            (String(a), String(b)) => b.contains(a.as_str()),
+            (String(k), Record(f)) => f.iter().any(|(n, _)| n == k),
+            _ => {
+                return Err(VxsError::new(
+                    ErrorKind::Type,
+                    format!(
+                        "`in` attend une liste, un texte ou un record à droite, reçu {}",
+                        r.type_name()
+                    ),
+                ))
+            }
+        }));
+    }
     let type_err = |l: &Value, r: &Value| {
         VxsError::new(
             ErrorKind::Type,
@@ -2805,6 +2885,7 @@ fn binary(op: BinOp, l: Value, r: Value) -> Result<Value> {
             _ => return Err(type_err(&l, &r)),
         },
         BinOp::And | BinOp::Or | BinOp::Coalesce => unreachable!("géré avec court-circuit"),
+        BinOp::In => unreachable!("traité plus haut"),
     })
 }
 

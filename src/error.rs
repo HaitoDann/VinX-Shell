@@ -290,7 +290,12 @@ pub fn io_error(path: &std::path::Path, e: &std::io::Error) -> VxsError {
         K::CrossesDevices => format!("{shown} : déplacement impossible entre deux disques"),
         _ => format!("{shown} : {e}"),
     };
-    VxsError::new(ErrorKind::Io, msg)
+    let mut err = VxsError::new(ErrorKind::Io, msg);
+    err.payload = Some(Box::new(crate::value::Value::Record(vec![(
+        "path".into(),
+        crate::value::Value::Path(path.to_path_buf()),
+    )])));
+    err
 }
 
 /// Minuscules sans accents, pour rapprocher `Telechargements` et `Téléchargements`.

@@ -135,6 +135,10 @@ fn exit_code(e: &vxs::VxsError) -> ExitCode {
     match e.kind {
         ErrorKind::Exit(c) => ExitCode::from(c as u8),
         ErrorKind::Interrupted => ExitCode::from(130),
+        // codes distincts pour la supervision (cron, systemd) : voir README
+        ErrorKind::Syntax => ExitCode::from(2),
+        ErrorKind::Permission => ExitCode::from(3),
+        ErrorKind::Timeout => ExitCode::from(4),
         _ => ExitCode::FAILURE,
     }
 }

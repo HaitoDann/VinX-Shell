@@ -139,7 +139,12 @@ try {
 }
 error "message"                      # lève une erreur
 exit 2                               # termine (jamais attrapé par try)
+let n = try { open ./n.txt -> into int } catch e { 0 }   # try donne aussi une valeur
 ```
+
+`$err` contient `kind` et `message`, plus selon l'erreur : `path` (fichier), `program` et `code` (programme externe), `status`, `url` et `body` (requête `http`).
+
+Codes de sortie d'un script : `0` réussite, `1` erreur, `2` erreur de syntaxe, `3` permission refusée, `4` délai `time` dépassé, `130` Ctrl-C ; `exit N` choisit le sien.
 
 ### Fonctions
 
@@ -235,6 +240,9 @@ Le reste n'est **jamais deviné** : `$(…)`, `$1`, `&&`, fonctions, `while`, `c
 
 - `$env` : un record des variables d'environnement, par exemple `$env.HOME`.
 - `$args` : la liste des arguments passés au script.
+- `$script_dir` : le dossier du script (utile sous cron, qui démarre ailleurs) : `open $script_dir/conf.json`.
+- `$vxs` : `{version, os, dry_run}` ; `if $vxs.dry_run { … }` adapte un script lancé avec `--dry-run`.
+- `setenv NOM valeur` : comme `export` en bash, pour les programmes lancés ensuite (un script avec `needs` doit déclarer `env NOM`).
 
 ### Interpolation
 
@@ -245,7 +253,9 @@ Le reste n'est **jamais deviné** : `$(…)`, `$1`, `&&`, fonctions, `while`, `c
 - `7 / 2` vaut `3.5` (division exacte) ; `7 // 2` vaut `3` (division entière, arrondie vers le bas : `-7 // 2` = `-4`). `10mb / 2` reste une taille.
 - Un décimal s'affiche toujours avec un point (`3.0`) et arrondi à 15 chiffres (`0.1 + 0.2` affiche `0.3`).
 - Comparer deux types différents est une erreur (`"5" == 5` : convertissez avec `into int`), sauf avec `null` ; un entier se compare à un décimal.
-- `if` donne une valeur : `let taille = if $f.size > 1gb { "gros" } else { "petit" }`.
+- `if` donne une valeur : `let taille = if $f.size > 1gb { "gros" } else { "petit" }` ; `else if` enchaîne les cas.
+- `x in [a, b]` : élément d'une liste (`where .ext in ["jpg", "png"]`), morceau d'un texte, clé d'un record.
+- Un chemin se compare à un texte (`.path == "./a.txt"`, relatif au dossier courant) et a des champs : `name`, `stem`, `ext` (minuscules, sans point), `parent` ; une ligne de `ls` a aussi `.ext`, `.stem` et `.parent`.
 - Élément d'une liste par sa position : `$l.0`, `$l.-1` (le dernier) ; `$l.9?` vaut `null` s'il n'existe pas, et `$conf.port? ?? 8080` donne une valeur par défaut.
 
 ### Littéraux
