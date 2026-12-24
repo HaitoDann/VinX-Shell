@@ -47,7 +47,7 @@ fn err(msg: impl Into<String>, span: Span) -> VxsError {
 
 fn load(path: &PathBuf, span: Span) -> Result<Module> {
     let meta =
-        std::fs::metadata(path).map_err(|e| err(format!("{} : {e}", path.display()), span))?;
+        std::fs::metadata(path).map_err(|e| crate::error::io_error(path, &e).with_span(span))?;
     if meta.len() > MAX_FILE {
         return Err(err("module WASM de plus de 64 Mo", span));
     }
@@ -59,7 +59,8 @@ fn load(path: &PathBuf, span: Span) -> Result<Module> {
             }
         }
     }
-    let bytes = std::fs::read(path).map_err(|e| err(format!("{} : {e}", path.display()), span))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| crate::error::io_error(path, &e).with_span(span))?;
     let module = Module::new(engine(), &bytes[..])
         .map_err(|e| err(format!("module WASM invalide : {e}"), span))?;
     if let Some(i) = module.imports().next() {

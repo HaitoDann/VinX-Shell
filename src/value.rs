@@ -162,12 +162,20 @@ impl Value {
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| {
                     let known: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                    let hint = crate::suggest::hint(field, &known, ".");
+                    // une longue liste (variables d'environnement) n'est pas
+                    // recopiée : illisible, et bavarde sur l'environnement
+                    if known.len() > 12 {
+                        return VxsError::new(
+                            ErrorKind::Name,
+                            format!("champ `{field}` absent ({} champs){hint}", known.len()),
+                        );
+                    }
                     VxsError::new(
                         ErrorKind::Name,
                         format!(
-                            "champ `{field}` absent (champs : {}){}",
-                            known.join(", "),
-                            crate::suggest::hint(field, &known, ".")
+                            "champ `{field}` absent (champs : {}){hint}",
+                            known.join(", ")
                         ),
                     )
                 }),

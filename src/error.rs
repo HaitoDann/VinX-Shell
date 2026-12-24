@@ -214,6 +214,100 @@ impl fmt::Display for VxsError {
 
 impl std::error::Error for VxsError {}
 
+/// Erreur du système sur un fichier, en clair et avec une piste :
+/// nom voisin, dossier parent absent, option de bash, droits.
+pub fn io_error(path: &std::path::Path, e: &std::io::Error) -> VxsError {
+    use std::io::ErrorKind as K;
+    let shown = path.display();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let msg = match e.kind() {
+        K::NotFound => {
+            let mut m = format!("{shown} n'existe pas");
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+            if name.starts_with('-') {
+                m += " (les options de VXS s'écrivent avec deux tirets, ex. --all, --recursive : voir `help` de la commande)";
+            } else if let Some(p) = parent {
+                if !p.exists() {
+                    m += &format!(" : le dossier {} n'existe pas non plus", p.display());
+                } else if let Ok(rd) = std::fs::read_dir(p) {
+                    let names: Vec<String> = rd
+                        .flatten()
+                        .map(|d| d.file_name().to_string_lossy().into_owned())
+                        .collect();
+                    let folded = fold(&name);
+                    let near = names
+                        .iter()
+                        .find(|n| fold(n) == folded)
+                        .cloned()
+                        .or_else(|| crate::suggest::closest(&name, &names));
+                    if let Some(n) = near {
+                        m += &format!(" — vouliez-vous dire `{}` ?", p.join(n).display());
+                    }
+                }
+            }
+            m
+        }
+        K::PermissionDenied => {
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut m = format!("{shown} : accès refusé par le système");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let target = if path.exists() {
+                    Some(path)
+                } else {
+                    path.parent()
+                };
+                if let Some(meta) = target.and_then(|t| std::fs::metadata(t).ok()) {
+                    let owner = if meta.uid() == 0 {
+                        "root".to_string()
+                    } else {
+                        format!("l'utilisateur n° {}", meta.uid())
+                    };
+                    m += &format!(
+                        " ({} appartient à {owner}, droits {:o})",
+                        target.map(|t| t.display().to_string()).unwrap_or_default(),
+                        meta.mode() & 0o777
+                    );
+                    if meta.uid() == 0 {
+                        m += " ; pour une commande d'administration, passez par `!sudo …`";
+                    }
+                }
+            }
+            m
+        }
+        K::AlreadyExists => format!("{shown} existe déjà"),
+        K::NotADirectory => format!("{shown} : un élément du chemin n'est pas un dossier"),
+        K::IsADirectory => format!("{shown} est un dossier"),
+        K::DirectoryNotEmpty => {
+            format!("{shown} : le dossier n'est pas vide (ajoutez --recursive)")
+        }
+        K::StorageFull => format!("{shown} : disque plein"),
+        K::ReadOnlyFilesystem => format!("{shown} : système de fichiers en lecture seule"),
+        K::CrossesDevices => format!("{shown} : déplacement impossible entre deux disques"),
+        _ => format!("{shown} : {e}"),
+    };
+    VxsError::new(ErrorKind::Io, msg)
+}
+
+/// Minuscules sans accents, pour rapprocher `Telechargements` et `Téléchargements`.
+fn fold(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' | 'À' | 'Â' | 'Ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
+            'î' | 'ï' | 'Î' | 'Ï' => 'i',
+            'ô' | 'ö' | 'Ô' | 'Ö' => 'o',
+            'ù' | 'û' | 'ü' | 'Ù' | 'Û' | 'Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

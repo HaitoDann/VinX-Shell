@@ -255,6 +255,15 @@ impl Interpreter {
                     None => (opt.replace('-', "_"), None),
                 };
                 let Some(p) = f.params.iter().find(|p| p.flag && p.name == name) else {
+                    if matches!(
+                        opt,
+                        "dry-run" | "profile" | "step" | "require-trust" | "no-config"
+                    ) {
+                        return Err(VxsError::new(
+                            ErrorKind::Syntax,
+                            format!("`--{opt}` est une option de vxs, à placer avant le script : vxs --{opt} script.vxs"),
+                        ));
+                    }
                     return Err(hint(format!("option inconnue --{opt}")));
                 };
                 out.push(BArg::Flag(name.clone(), Span::default()));

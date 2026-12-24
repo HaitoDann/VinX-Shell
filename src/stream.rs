@@ -654,10 +654,7 @@ impl Source for FileLines {
         match read_line(&mut self.reader, &mut self.buf) {
             Ok(Some(l)) => Some(Ok(Value::String(l))),
             Ok(None) => None,
-            Err(e) => Some(Err(VxsError::new(
-                ErrorKind::Io,
-                format!("{} : {e}", self.path.display()),
-            ))),
+            Err(e) => Some(Err(crate::error::io_error(&self.path, &e))),
         }
     }
 }
@@ -998,9 +995,8 @@ impl Interpreter {
                         };
                         self.check_read(&dir)?;
                         let all = flags.iter().any(|f| f == "all");
-                        let root = LsTree::read(&dir, "", all).map_err(|e| {
-                            VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display()))
-                        })?;
+                        let root = LsTree::read(&dir, "", all)
+                            .map_err(|e| crate::error::io_error(&dir, &e))?;
                         return Ok((
                             Flow::Stream(Box::new(LsTree {
                                 frames: vec![root],
@@ -1128,7 +1124,7 @@ impl Interpreter {
             .extension()
             .and_then(|e| crate::formats::for_extension(&e.to_string_lossy()));
         let raw = flags.iter().any(|f| f == "raw");
-        let io = |e: std::io::Error| VxsError::new(ErrorKind::Io, format!("{} : {e}", p.display()));
+        let io = |e: std::io::Error| crate::error::io_error(&p, &e);
         match (fmt, raw) {
             (Some(f @ ("csv" | "tsv")), false) => {
                 self.check_read(&p)?;

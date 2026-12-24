@@ -22,7 +22,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("first", "First element, or the first n. On a stream, reading stops as soon as enough is read."),
     ("length", "Number of elements of a list (or characters of a text)."),
     ("lines", "Splits a text into a list of lines. Right after `open file` or an external program, lines are read as they come (stream, constant memory)."),
-    ("trim", "Removes spaces at the start and the end."),
+    ("trim", "Removes spaces (or the given characters) at the start and the end."),
     ("describe", "Gives the type of a value."),
     ("mkdir", "Creates folders. Needs write. Logged."),
     ("rm", "Deletes. A folder needs --recursive; / and the home folder are forbidden. Needs write. Logged."),

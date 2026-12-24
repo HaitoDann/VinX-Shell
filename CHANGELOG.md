@@ -42,6 +42,15 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+- Erreurs plus claires (retours des testeurs) :
+  - les erreurs du système sont en français, avec une piste : nom voisin (`Telechargements` → `Téléchargements`), `--parents` pour `mkdir`, options à deux tirets (`ls -la`), propriétaire et droits d'un fichier refusé ;
+  - `cp` et `mv` accusent la destination quand c'est elle qui manque ou est protégée ;
+  - `vxs script.vxs --dry-run` explique de mettre l'option avant le script ;
+  - `$x>3` propose d'entourer l'opérateur d'espaces, `if ls … > 3` propose des parenthèses, un `{` jamais fermé montre la ligne où il s'ouvre ;
+  - un champ absent d'un gros record (`$env.X`) n'affiche plus des centaines de noms.
+- `save` refuse de créer un fichier vide quand il ne reçoit rien (`print "x" -> save f`) ; `trim ":"` retire les caractères donnés.
+- `help for`, `help if`, `help let`, `help def`, `help try`, `help while`, `help match` ; le sujet `modules` n'est plus en double.
+
 - Nouveau : `wasm fichier.wasm fonction …` appelle un module WebAssembly dans un bac à sable (aucun accès au système, mémoire et temps limités, droit `read` sur le fichier). Le binaire grossit d'environ 1,2 Mo ; le démarrage ne change pas.
 
 - Plus rapide : les fonctions `def` qui ne font que calculer (et appeler d'autres fonctions) sont compilées par la machine virtuelle ; `fib 24` passe de 56 à 35 ms.

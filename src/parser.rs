@@ -316,7 +316,13 @@ impl Parser {
         if *self.kind() == k {
             Ok(self.next().span)
         } else {
-            self.err(format!("{what} attendu, trouvé {}", self.describe()))
+            let mut m = format!("{what} attendu, trouvé {}", self.describe());
+            if let TokenKind::Word(w) = self.kind() {
+                if let Some(h) = glued_operator(w) {
+                    m += &h;
+                }
+            }
+            self.err(m)
         }
     }
     fn skip_newlines(&mut self) {
@@ -410,12 +416,22 @@ impl Parser {
     }
 
     fn block_inner(&mut self) -> Result<Block> {
-        self.expect(TokenKind::LBrace, "`{`")?;
+        let open = self.expect(TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
         self.skip_separators();
         while *self.kind() != TokenKind::RBrace {
             if *self.kind() == TokenKind::Eof {
-                return self.err("`}` manquant pour fermer le bloc");
+                // montrer où le bloc s'ouvre, pas la fin du fichier
+                let line = self
+                    .src
+                    .get(..open.start)
+                    .map_or(0, |s| s.matches('\n').count())
+                    + 1;
+                return Err(VxsError::at(
+                    ErrorKind::Syntax,
+                    format!("`}}` manquant : le bloc ouvert ligne {line} n'est jamais fermé"),
+                    open,
+                ));
             }
             stmts.push(self.stmt()?);
             self.end_of_stmt()?;
@@ -1148,6 +1164,11 @@ impl Parser {
                         self.next();
                         return Ok(Expr::new(ExprKind::Field(s.clone()), span));
                     }
+                    if crate::builtins::lookup(&w).is_some() {
+                        return self.err(format!(
+                            "`{w}` est une commande : pour utiliser son résultat dans un calcul, mettez-la entre parenthèses, ex. ({w} … -> length)"
+                        ));
+                    }
                     return self.err(format!(
                         "mot nu `{w}` inattendu dans une expression : écrivez \"{w}\" pour du texte ou ${w} pour une variable"
                     ));
@@ -1266,6 +1287,20 @@ impl Parser {
             _ => self.err(format!("valeur attendue, trouvé {}", self.describe())),
         }
     }
+}
+
+/// `>3`, `==x`, `<=10` : opérateur collé à sa valeur.
+fn glued_operator(w: &str) -> Option<String> {
+    for op in ["==", "!=", ">=", "<=", ">", "<", "+", "*", "/"] {
+        if let Some(rest) = w.strip_prefix(op) {
+            if !rest.is_empty() && !rest.starts_with(['=', '>']) {
+                return Some(format!(
+                    " — entourez les opérateurs d'espaces : `… {op} {rest}`"
+                ));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

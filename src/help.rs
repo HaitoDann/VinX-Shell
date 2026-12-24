@@ -21,12 +21,12 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("first", "… -> first [n]", "Premier élément, ou les n premiers. Sur un flux, la lecture s'arrête dès qu'on a ce qu'il faut.", &["ls . -> sort .size --desc -> first 3"]),
     ("length", "… -> length", "Nombre d'éléments d'une liste (ou de caractères d'un texte).", &["ls . -> length"]),
     ("lines", "… -> lines", "Découpe un texte en liste de lignes. Juste après `open fichier` ou un programme externe, les lignes sont lues au fur et à mesure (flux, mémoire constante).", &["git log --oneline -> lines -> first 5"]),
-    ("trim", "… -> trim", "Retire les espaces au début et à la fin.", &["let b = git branch --show-current -> trim"]),
+    ("trim", "… -> trim [caractères]", "Retire les espaces (ou les caractères donnés) au début et à la fin.", &["let b = git branch --show-current -> trim", "\"kernel:\" -> trim \":\""]),
     ("describe", "describe [valeur]", "Donne le type d'une valeur.", &["describe 10kb"]),
-    ("mkdir", "mkdir chemin… [--parents]", "Crée des dossiers. Demande fs.write. Journalisé.", &["mkdir ./sauvegarde --parents"]),
-    ("rm", "rm chemin… [--recursive]", "Supprime. Un dossier demande --recursive ; / et le dossier personnel sont interdits. Demande fs.write. Journalisé.", &["rm ./vieux.log", "rm ./tmp --recursive"]),
-    ("cp", "cp source destination [--recursive] [--force]", "Copie. N'écrase rien sans --force. Demande fs.read (source) et fs.write (destination). Journalisé.", &["cp ./a.txt ./sauvegarde"]),
-    ("mv", "mv source destination [--force]", "Déplace ou renomme. Demande fs.write sur les deux. Journalisé.", &["mv ./brouillon.md ./final.md"]),
+    ("mkdir", "mkdir chemin… [--parents]", "Crée des dossiers. Demande write. Journalisé.", &["mkdir ./sauvegarde --parents"]),
+    ("rm", "rm chemin… [--recursive]", "Supprime. Un dossier demande --recursive ; / et le dossier personnel sont interdits. Demande write. Journalisé.", &["rm ./vieux.log", "rm ./tmp --recursive"]),
+    ("cp", "cp source destination [--recursive] [--force]", "Copie. N'écrase rien sans --force. Demande read (source) et write (destination). Journalisé.", &["cp ./a.txt ./sauvegarde"]),
+    ("mv", "mv source destination [--force]", "Déplace ou renomme. Demande write sur les deux. Journalisé.", &["mv ./brouillon.md ./final.md"]),
     ("save", "… -> save fichier [--append] [--force]", "Écrit l'entrée dans un fichier. Le texte est écrit tel quel ; une valeur est encodée selon l'extension (.json, .csv, .yaml, .toml). Demande write. Journalisé.", &["ls . -> select .name .size -> save ./liste.csv"]),
     ("open", "open fichier [--raw]", "Lit un fichier : .json, .csv, .tsv, .toml, .yaml/.yml sont décodés, le reste donne du texte (--raw : toujours du texte). Demande read.", &["let conf = open ./conf.toml", "open ./ventes.csv -> sum .montant"]),
     ("from", "… -> from json|csv|tsv|toml|yaml", "Décode du texte dans ce format.", &["'{\"a\": 1}' -> from json"]),
@@ -67,7 +67,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
     ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),
     ("archive", "archive create dest.zip source… | extract fichier dossier | list fichier [--force]", "Crée, liste ou extrait des archives .zip, .tar, .tar.gz. Rien n'est écrit hors du dossier d'extraction ; les liens sont refusés.", &["archive create sauvegarde.tar.gz ./docs", "archive list sauvegarde.tar.gz", "archive extract sauvegarde.tar.gz ./restaure"]),
-    ("secret", "secret \"texte\" | … -> secret | secret --env NOM | secret --ask \"Question\"", "Crée une valeur secrète (mot de passe, jeton). Elle n'est jamais affichée, ni écrite dans le journal d'audit ou un fichier (******). Un texte construit avec un secret (\"Bearer $jeton\") est un secret. Les programmes externes et http reçoivent le vrai texte. --env lit une variable d'environnement (autorisée par needs), --ask la demande au clavier sans l'afficher.", &["let jeton = (secret --env API_TOKEN)", "http get https://api.exemple.com --headers {Authorization: \"Bearer $jeton\"}", "^mysql -u admin --password $mdp"]),
+    ("secret", "secret \"texte\" | … -> secret | secret --env NOM | secret --ask \"Question\"", "Crée une valeur secrète (mot de passe, jeton). Elle n'est jamais affichée, ni écrite dans le journal d'audit ou un fichier (******). Un texte construit avec un secret (\"Bearer $jeton\") est un secret. Les programmes externes et http reçoivent le vrai texte. --env lit une variable d'environnement (autorisée par needs), --ask la demande au clavier sans l'afficher.", &["let jeton = (secret --env API_TOKEN)", "http get https://api.exemple.com --headers {Authorization: \"Bearer $jeton\"}", "!mysql -u admin --password $mdp"]),
     ("reveal", "secret -> reveal", "Le texte d'un secret, pour une commande qui attend du texte. Il reste masqué dans ce que VXS affiche et journalise.", &["$jeton -> reveal -> length"]),
     ("input", "input \"Question\" [--secret]", "Pose une question et renvoie la réponse (masquée avec --secret).", &["let nom = (input \"Votre nom ?\")"]),
     ("confirm", "confirm \"Question\"", "Demande oui/non (non par défaut). Renvoie un booléen.", &["if (confirm \"Tout supprimer ?\") { rm ./tmp --recursive }"]),
@@ -102,7 +102,17 @@ Modules et distribution
   vxs build script.vxs -o outil
       un seul exécutable : vxs, le script et ses modules ; s'utilise sans VXS
   vxs convert script.sh -o script.vxs
-      traduit du bash ; « # À TRADUIRE » et « # DANGER » marquent le reste",
+      traduit du bash ; « # À TRADUIRE » et « # DANGER » marquent le reste
+
+Modules : ranger son code dans plusieurs fichiers
+  use ./outils.vxs            charge les def du fichier (chemin relatif au script)
+Un module ne contient que des def (et des use) ; il ne déclare pas de needs.
+Chaque module n'est chargé qu'une fois ; deux fonctions de même nom sont refusées.
+Point d'entrée d'un script :
+  # Range un dossier.               ce commentaire devient l'aide
+  def main(dossier: path = ., --force, --max: int = 5) { … }
+VXS appelle main avec les arguments : vxs range.vxs ~/Téléchargements --max 3
+et génère l'aide : vxs range.vxs --help",
     ),
     (
         "undo",
@@ -212,19 +222,6 @@ Appel d'une fonction : `ma-fonction a b`, ou `(ma-fonction a b)` dans une expres
 Types : any, bool, int, float, size, duration, date, string, path, list, record, nothing.",
     ),
     (
-        "modules",
-        "\
-Modules : ranger son code dans plusieurs fichiers
-  use ./outils.vxs            charge les def du fichier (chemin relatif au script)
-Un module ne contient que des def (et des use) ; il ne déclare pas de needs.
-Chaque module n'est chargé qu'une fois ; deux fonctions de même nom sont refusées.
-Point d'entrée d'un script :
-  # Range un dossier.               ce commentaire devient l'aide
-  def main(dossier: path = ., --force, --max: int = 5) { … }
-VXS appelle main avec les arguments : vxs range.vxs ~/Téléchargements --max 3
-et génère l'aide : vxs range.vxs --help",
-    ),
-    (
         "securite",
         "\
 Ce que VXS protège
@@ -270,6 +267,23 @@ pub fn flags(cmd: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Fiches des mots du langage : `help for`, `help if`… (français, anglais).
+const KEYWORDS: &[(&str, &str, &str)] = &[
+    ("let", "let — crée une variable.\n\n  let n = 3\n  let mut total = 0      mut : la variable peut changer\n  total = $total + $n    on la modifie sans let\n  let fichiers = (ls .)  ( … ) : le résultat d'une commande",
+            "let — creates a variable.\n\n  let n = 3\n  let mut total = 0      mut: the variable can change\n  total = $total + $n    change it without let\n  let files = (ls .)     ( … ): the result of a command"),
+    ("if", "if — condition.\n\n  if $n > 3 { print grand } else if $n > 1 { print moyen } else { print petit }\n  let t = if $n > 3 { \"grand\" } else { \"petit\" }   if donne une valeur\nLes opérateurs s'entourent d'espaces : $n > 3. Une commande va entre parenthèses : if (ls . -> length) > 3 { … }",
+           "if — condition.\n\n  if $n > 3 { print big } else if $n > 1 { print medium } else { print small }\n  let t = if $n > 3 { \"big\" } else { \"small\" }   if gives a value\nPut spaces around operators: $n > 3. A command goes in parentheses: if (ls . -> length) > 3 { … }"),
+    ("for", "for — boucle sur une liste.\n\n  for f in (ls .) { print $f.name }\n  for n in [1, 2, 3] { print $n }\n  for i in (range 1 10) { … }\nbreak sort de la boucle, continue passe au tour suivant.",
+            "for — loop over a list.\n\n  for f in (ls .) { print $f.name }\n  for n in [1, 2, 3] { print $n }\n  for i in (range 1 10) { … }\nbreak leaves the loop, continue skips to the next turn."),
+    ("while", "while — répète tant que la condition est vraie.\n\n  let mut i = 0\n  while $i < 3 { i = $i + 1 }\nbreak sort de la boucle, continue passe au tour suivant.",
+              "while — repeats while the condition is true.\n\n  let mut i = 0\n  while $i < 3 { i = $i + 1 }\nbreak leaves the loop, continue skips to the next turn."),
+    ("match", "match — choisit un cas selon une valeur.\n\n  match $f.type {\n      \"file\" { print fichier }\n      \"dir\", \"link\" { print dossier }\n      else { print autre }\n  }",
+              "match — picks a case by value.\n\n  match $f.type {\n      \"file\" { print file }\n      \"dir\", \"link\" { print folder }\n      else { print other }\n  }"),
+    ("def", "def — définit une fonction.\n\n  def carre(x: int) { $x * $x }\n  print (carre 4)\n  def ranger(dossier: path = ., --force) { … }   paramètre par défaut, option\nLa dernière valeur est le résultat ; return la renvoie plus tôt. Voir help fonctions.",
+            "def — defines a function.\n\n  def square(x: int) { $x * $x }\n  print (square 4)\n  def tidy(folder: path = ., --force) { … }   default value, option\nThe last value is the result; return gives it earlier. See help functions."),
+    ("try", "try — attrape une erreur.\n\n  try { rm ./vieux.log } catch err { print \"raté : $err.message\" }\nSans try, toute erreur arrête le script. `commande ?` donne null au lieu d'une erreur. Voir help erreurs.",
+            "try — catches an error.\n\n  try { rm ./old.log } catch err { print \"failed: $err.message\" }\nWithout try, any error stops the script. `command ?` gives null instead of an error. See help errors."),
+];
 pub fn help(topic: Option<&str>) -> Result<String, String> {
     let en = crate::i18n::english();
     // description d'une commande dans la langue choisie
@@ -304,6 +318,11 @@ pub fn help(topic: Option<&str>) -> Result<String, String> {
         s.push_str(if en { "\nTopics: " } else { "\nSujets : " });
         s.push_str(&topic_names.join(", "));
         s.push_str(if en {
+            "\nLanguage words: let, if, for, while, match, def, try (help for, …)."
+        } else {
+            "\nMots du langage : let, if, for, while, match, def, try (help for, …)."
+        });
+        s.push_str(if en {
             "\nOn the command line: vxs check, vxs trust, vxs ide (see vxs --help)."
         } else {
             "\nEn ligne de commande : vxs check, vxs trust, vxs ide (voir vxs --help)."
@@ -336,6 +355,21 @@ pub fn help(topic: Option<&str>) -> Result<String, String> {
             s.push_str(&format!("  {e}\n"));
         }
         return Ok(s.trim_end().to_string());
+    }
+    if let Some((_, fr, en_text)) = KEYWORDS.iter().find(|(k, ..)| *k == t) {
+        return Ok(if en { en_text } else { fr }.to_string());
+    }
+    if matches!(t, "else" | "in") {
+        return help(Some(if t == "else" { "if" } else { "for" }));
+    }
+    if matches!(t, "break" | "continue") {
+        return help(Some("while"));
+    }
+    if t == "catch" {
+        return help(Some("try"));
+    }
+    if t == "mut" {
+        return help(Some("let"));
     }
     Err(crate::i18n::tr(&format!(
         "aucune aide pour `{t}` ; tapez `help` pour la liste"

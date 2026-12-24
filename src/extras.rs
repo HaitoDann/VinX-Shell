@@ -1071,8 +1071,8 @@ fn disk(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
         None => it.cwd.clone(),
     };
     it.check_read(&p)?;
-    let (total, free) = crate::platform::disk_space(&p)
-        .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", p.display())))?;
+    let (total, free) =
+        crate::platform::disk_space(&p).map_err(|e| crate::error::io_error(&p, &e))?;
     let used = total.saturating_sub(free);
     let percent = if total == 0 {
         0.0

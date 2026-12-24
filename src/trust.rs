@@ -37,7 +37,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 fn key(script: &Path) -> Result<String> {
     let real = script
         .canonicalize()
-        .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
+        .map_err(|e| crate::error::io_error(script, &e))?;
     Ok(crate::platform::strip_verbatim(real)
         .to_string_lossy()
         .into_owned())
@@ -78,8 +78,7 @@ impl Store {
 
     /// Enregistre l'empreinte actuelle du script.
     pub fn trust(&mut self, script: &Path) -> Result<String> {
-        let bytes = std::fs::read(script)
-            .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", script.display())))?;
+        let bytes = std::fs::read(script).map_err(|e| crate::error::io_error(script, &e))?;
         let hash = sha256(&bytes);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

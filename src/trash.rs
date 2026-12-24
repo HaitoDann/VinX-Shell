@@ -325,13 +325,11 @@ impl Trash {
                     cwd,
                     json!({"op": "stash", "path": path.to_string_lossy(), "store": store}),
                 )?;
-                move_tree(path, &dest)
-                    .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", path.display())))
+                move_tree(path, &dest).map_err(|e| crate::error::io_error(path, &e))
             }
             None => {
                 self.lost(path, cwd, size)?;
-                remove_tree(path)
-                    .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", path.display())))
+                remove_tree(path).map_err(|e| crate::error::io_error(path, &e))
             }
         }
     }

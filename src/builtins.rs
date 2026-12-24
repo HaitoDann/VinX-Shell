@@ -206,7 +206,7 @@ fn ls(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value> {
     if pattern.is_none() && dir.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
         let meta = dir
             .symlink_metadata()
-            .map_err(|e| VxsError::new(ErrorKind::Io, format!("{} : {e}", dir.display())))?;
+            .map_err(|e| crate::error::io_error(&dir, &e))?;
         let name = dir
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -292,12 +292,7 @@ fn list_dir(
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) if !prefix.is_empty() => return Ok(()),
-        Err(e) => {
-            return Err(VxsError::new(
-                ErrorKind::Io,
-                format!("{} : {e}", dir.display()),
-            ))
-        }
+        Err(e) => return Err(crate::error::io_error(dir, &e)),
     };
     for entry in entries {
         it.check_interrupt()?;
@@ -469,13 +464,33 @@ fn lines(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> 
 }
 
 fn trim(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
-    split("trim", args, &[])?;
+    let (vals, _) = split("trim", args, &[])?;
+    max_args("trim", &vals, 1)?;
+    // `trim ":"` : retire ces caractères-là au lieu des espaces
+    let chars: Option<Vec<char>> = match vals.first() {
+        None => None,
+        Some((Value::String(c), _)) => Some(c.chars().collect()),
+        Some((v, s)) => {
+            return Err(VxsError::at(
+                ErrorKind::Type,
+                format!(
+                    "`trim` attend les caractères à retirer (texte), reçu {}",
+                    v.type_name()
+                ),
+                *s,
+            ))
+        }
+    };
+    let one = |s: &str| match &chars {
+        None => s.trim().to_string(),
+        Some(c) => s.trim_matches(|x| c.contains(&x)).to_string(),
+    };
     match input {
-        Value::String(s) => Ok(Value::String(s.trim().to_string())),
+        Value::String(s) => Ok(Value::String(one(&s))),
         Value::List(l) => Ok(Value::List(
             l.into_iter()
                 .map(|v| match v {
-                    Value::String(s) => Ok(Value::String(s.trim().to_string())),
+                    Value::String(s) => Ok(Value::String(one(&s))),
                     o => Err(err(format!(
                         "`trim` attend du texte, reçu {}",
                         o.type_name()

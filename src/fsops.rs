@@ -21,7 +21,38 @@ fn lock(
 }
 
 fn io(path: &Path, e: std::io::Error) -> VxsError {
-    VxsError::new(ErrorKind::Io, format!("{} : {e}", path.display()))
+    crate::error::io_error(path, &e)
+}
+
+/// Copie ou déplacement refusé : accuse le bon côté (la source se lit,
+/// c'est donc la destination qui manque ou est protégée).
+fn io2(src: &Path, dst: &Path, e: std::io::Error) -> VxsError {
+    use std::io::ErrorKind as K;
+    let dst_side = match e.kind() {
+        K::PermissionDenied => std::fs::File::open(src).is_ok() || src.is_dir(),
+        K::NotFound => src.symlink_metadata().is_ok(),
+        _ => false,
+    };
+    if !dst_side {
+        return io(src, e);
+    }
+    let parent = dst.parent().filter(|p| !p.as_os_str().is_empty());
+    match (e.kind(), parent) {
+        (K::NotFound, Some(p)) if !p.exists() => VxsError::new(
+            ErrorKind::Io,
+            format!(
+                "{} : le dossier de destination {} n'existe pas (créez-le avec mkdir --parents)",
+                dst.display(),
+                p.display()
+            ),
+        ),
+        (K::PermissionDenied, Some(p)) => {
+            let mut err = io(p, e);
+            err.message = format!("{} : écriture refusée — {}", dst.display(), err.message);
+            err
+        }
+        _ => io(dst, e),
+    }
 }
 
 fn s(p: &Path) -> String {
@@ -54,7 +85,15 @@ pub fn mkdir(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Val
             } else {
                 std::fs::create_dir(&p)
             };
-            r.map_err(|e| io(&p, e)).map(|_| Value::Nothing)
+            r.map_err(|e| {
+                let missing_parent = e.kind() == std::io::ErrorKind::NotFound && !parents;
+                let mut err = io(&p, e);
+                if missing_parent {
+                    err.message += " : ajoutez --parents pour créer aussi les dossiers parents";
+                }
+                err
+            })
+            .map(|_| Value::Nothing)
         })?;
     }
     Ok(Value::Nothing)
@@ -185,7 +224,7 @@ pub fn cp(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
         if dst.is_dir() {
             std::fs::remove_dir_all(&dst).map_err(|e| io(&dst, e))?;
         }
-        copy_recursive(&src, &dst).map_err(|e| io(&src, e))?;
+        copy_recursive(&src, &dst).map_err(|e| io2(&src, &dst, e))?;
         if let Some(t) = &trash {
             if in_place {
                 lock(t).written(&dst, &cwd)?;
@@ -206,7 +245,7 @@ pub fn mv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     it.act("mv", &[s(&src), s(&dst)], |it| {
         let Some(t) = it.trash.clone() else {
             return std::fs::rename(&src, &dst)
-                .map_err(|e| io(&src, e))
+                .map_err(|e| io2(&src, &dst, e))
                 .map(|_| Value::Nothing);
         };
         let cwd = it.cwd.clone();
@@ -218,7 +257,7 @@ pub fn mv(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
             t.before_overwrite(&dst, &cwd, false)?;
         }
         if let Err(e) = std::fs::rename(&src, &dst) {
-            return Err(io(&src, e));
+            return Err(io2(&src, &dst, e));
         }
         t.moved(&src, &dst, &cwd)?;
         Ok(Value::Nothing)
@@ -236,6 +275,12 @@ pub fn save(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value
             "usage : … -> save fichier",
         ));
     };
+    if matches!(input, Value::Nothing) {
+        return Err(VxsError::new(
+            ErrorKind::Type,
+            "`save` n'a rien reçu : `print` affiche sans rien transmettre ; écrivez \"texte\" -> save fichier (ou \"\" -> save fichier pour un fichier vide)",
+        ));
+    }
     let p = to_path(it, v, *sp)?;
     let append = flags.iter().any(|f| f == "append");
     if p.exists() && !append && !flags.iter().any(|f| f == "force") {
