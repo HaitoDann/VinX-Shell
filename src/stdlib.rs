@@ -28,7 +28,13 @@ pub const NAMES: &[&str] = &[
     "min",
     "max",
     "round",
+    "sqrt",
+    "pow",
+    "median",
     // listes
+    "zip",
+    "chunk",
+    "flatten",
     "reverse",
     "uniq",
     "last",
@@ -57,6 +63,12 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "min" => min,
         "max" => max,
         "round" => round,
+        "sqrt" => sqrt,
+        "pow" => pow,
+        "median" => median,
+        "zip" => zip,
+        "chunk" => chunk,
+        "flatten" => flatten,
         "reverse" => reverse,
         "range" => range,
         "uniq" => uniq,
@@ -470,6 +482,94 @@ fn round(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> 
     }
 }
 
+fn num(cmd: &str, v: &Value) -> Result<f64> {
+    match v {
+        Value::Int(i) => Ok(*i as f64),
+        Value::Float(f) => Ok(*f),
+        other => Err(type_err(format!(
+            "`{cmd}` attend un nombre, reçu {}",
+            other.type_name()
+        ))),
+    }
+}
+
+/// Applique `f` au nombre, ou à chaque nombre d'une liste.
+fn map_num(cmd: &str, input: Value, f: &dyn Fn(f64) -> Result<Value>) -> Result<Value> {
+    match input {
+        Value::List(items) => Ok(Value::List(
+            items
+                .iter()
+                .map(|v| f(num(cmd, v)?))
+                .collect::<Result<_>>()?,
+        )),
+        v => f(num(cmd, &v)?),
+    }
+}
+
+/// `16 -> sqrt` : racine carrée.
+fn sqrt(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("sqrt", args, &[])?;
+    max_args("sqrt", &vals, 0)?;
+    map_num("sqrt", input, &|x| {
+        if x < 0.0 {
+            return Err(type_err("`sqrt` d'un nombre négatif"));
+        }
+        Ok(Value::Float(x.sqrt()))
+    })
+}
+
+/// `2 -> pow 10` : puissance (entière tant que le résultat tient).
+fn pow(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("pow", args, &[])?;
+    let [(e, _)] = vals.as_slice() else {
+        return Err(usage("… -> pow exposant"));
+    };
+    let e = e.clone();
+    let one = |v: &Value| -> Result<Value> {
+        if let (Value::Int(b), Value::Int(n)) = (v, &e) {
+            if let Ok(n) = u32::try_from(*n) {
+                if let Some(r) = b.checked_pow(n) {
+                    return Ok(Value::Int(r));
+                }
+            }
+        }
+        Ok(Value::Float(num("pow", v)?.powf(num("pow", &e)?)))
+    };
+    match input {
+        Value::List(items) => Ok(Value::List(items.iter().map(one).collect::<Result<_>>()?)),
+        v => one(&v),
+    }
+}
+
+/// `… -> median [.champ]` : valeur du milieu.
+fn median(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("median", args, &[])?;
+    max_args("median", &vals, 1)?;
+    let list = list_in("median", input)?;
+    let items = field_values("median", &list, &vals)?;
+    let mut xs: Vec<f64> = items
+        .iter()
+        .map(|v| num("median", v))
+        .collect::<Result<_>>()?;
+    if xs.is_empty() {
+        return Ok(Value::Nothing);
+    }
+    xs.sort_by(|a, b| a.total_cmp(b));
+    let n = xs.len();
+    let m = if n % 2 == 1 {
+        xs[n / 2]
+    } else {
+        (xs[n / 2 - 1] + xs[n / 2]) / 2.0
+    };
+    Ok(
+        if m.fract() == 0.0 && items.iter().all(|v| matches!(v, Value::Int(_))) {
+            Value::Int(m as i64)
+        } else {
+            Value::Float(m)
+        },
+    )
+}
+
 // ---------- listes ----------
 
 /// `range 1 10` : entiers de 1 à 10 inclus ; `range 0 100 10` : avec un pas.
@@ -510,6 +610,50 @@ fn range(_it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value>
     Ok(Value::List(
         (a..=b).step_by(step as usize).map(Value::Int).collect(),
     ))
+}
+
+/// `[1, 2] -> zip ["a", "b"]` : paires `[[1, "a"], [2, "b"]]` (s'arrête à la plus courte).
+fn zip(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("zip", args, &[])?;
+    let [(Value::List(other), _)] = vals.as_slice() else {
+        return Err(usage("… -> zip [liste]"));
+    };
+    Ok(Value::List(
+        list_in("zip", input)?
+            .into_iter()
+            .zip(other.iter().cloned())
+            .map(|(a, b)| Value::List(vec![a, b]))
+            .collect(),
+    ))
+}
+
+/// `… -> chunk 3` : découpe en paquets de 3.
+fn chunk(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("chunk", args, &[])?;
+    let n = match vals.as_slice() {
+        [(Value::Int(n), _)] if *n > 0 => *n as usize,
+        _ => return Err(usage("… -> chunk taille (entier > 0)")),
+    };
+    Ok(Value::List(
+        list_in("chunk", input)?
+            .chunks(n)
+            .map(|c| Value::List(c.to_vec()))
+            .collect(),
+    ))
+}
+
+/// `[[1, 2], [3]] -> flatten` : aplatit d'un niveau.
+fn flatten(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("flatten", args, &[])?;
+    max_args("flatten", &vals, 0)?;
+    let mut out = Vec::new();
+    for v in list_in("flatten", input)? {
+        match v {
+            Value::List(l) => out.extend(l),
+            v => out.push(v),
+        }
+    }
+    Ok(Value::List(out))
 }
 
 fn reverse(_it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {

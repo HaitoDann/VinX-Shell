@@ -3,6 +3,13 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("`{` attendu après la valeur de `match`", "`{` expected after the `match` value"),
+    ("`}` attendu pour fermer `match`", "`}` expected to close `match`"),
+    ("un seul `else` dans `match`", "only one `else` in `match`"),
+    ("`else` doit être le dernier cas de `match`", "`else` must be the last case of `match`"),
+    ("`sqrt` d'un nombre négatif", "`sqrt` of a negative number"),
+    ("`{}` ne connaît pas l'option --{} ({})", "`{}` has no option --{} ({})"),
+    ("aucune option", "no option"),
     ("`{}` en dehors d'une boucle for ou while", "`{}` outside a for or while loop"),
     ("`{}` dans `each` : utilisez `for x in …` pour pouvoir sortir de la boucle", "`{}` in `each`: use `for x in …` to be able to leave the loop"),
     ("`->` sans rien avant : dans le REPL, une ligne qui commence par `->` ne continue pas la précédente ; terminez la ligne précédente par `->`, ou tapez le pipeline sur une seule ligne", "`->` with nothing before it: in the REPL, a line starting with `->` does not continue the previous one; end the previous line with `->`, or type the pipeline on one line"),

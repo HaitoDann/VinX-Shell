@@ -77,9 +77,9 @@ impl Style {
 }
 
 const KEYWORDS: &[&str] = &[
-    "let", "mut", "if", "else", "for", "while", "break", "continue", "in", "and", "or", "not",
-    "true", "false", "null", "where", "exit", "try", "catch", "def", "return", "each", "needs",
-    "use",
+    "let", "mut", "if", "else", "for", "while", "break", "continue", "match", "in", "and", "or",
+    "not", "true", "false", "null", "where", "exit", "try", "catch", "def", "return", "each",
+    "needs", "use",
 ];
 /// Verbes du bloc `needs { … }`.
 const NEEDS_VERBS: &[&str] = &[

@@ -56,6 +56,12 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
     ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    ("sqrt", "… -> sqrt", "Racine carrée.", &["16 -> sqrt"]),
+    ("pow", "… -> pow exposant", "Puissance.", &["2 -> pow 10"]),
+    ("median", "… -> median [.champ]", "Valeur du milieu (médiane).", &["[3, 1, 2] -> median", "ls . -> median .size"]),
+    ("zip", "… -> zip [liste]", "Associe deux listes élément par élément.", &["[1, 2] -> zip [\"a\", \"b\"]"]),
+    ("chunk", "… -> chunk taille", "Découpe une liste en paquets.", &["range 1 10 -> chunk 3"]),
+    ("flatten", "… -> flatten", "Aplatit une liste de listes d'un niveau.", &["[[1, 2], [3]] -> flatten"]),
     ("http", "http get|post|put|patch|delete URL [corps] [--headers {…}] [--full] [--timeout 30s]", "Requête web. Le site doit être autorisé (`web site.com` dans needs). Le JSON est décodé ; un code 4xx/5xx est une erreur, sauf avec --full qui renvoie {status, headers, body}.", &["http get https://api.github.com/repos/rust-lang/rust -> select .stargazers_count", "http post https://exemple.com/api {nom: \"Ada\"}"]),
     ("sqlite", "sqlite fichier.db \"SQL avec des ?\" valeurs…", "Interroge une base SQLite. Les ? reçoivent les valeurs (pas d'injection possible). Un SELECT renvoie une table ; une modification renvoie {changes} et est journalisée.", &["sqlite notes.db \"SELECT * FROM notes WHERE auteur = ?\" $nom", "sqlite notes.db \"INSERT INTO notes VALUES (?, ?)\" 1 \"bonjour\""]),
     ("archive", "archive create dest.zip source… | extract fichier dossier | list fichier [--force]", "Crée, liste ou extrait des archives .zip, .tar, .tar.gz. Rien n'est écrit hors du dossier d'extraction ; les liens sont refusés.", &["archive create sauvegarde.tar.gz ./docs", "archive list sauvegarde.tar.gz", "archive extract sauvegarde.tar.gz ./restaure"]),
@@ -140,6 +146,7 @@ Les bases de VXS
   ls . -> each { print .name }  each : pour chaque élément ($it, ou each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         boucles ; ( … ) donne le résultat d'une commande
+  match $t { \"a\", \"b\" { … } else { … } }  choisit un cas selon la valeur
   while $n < 10 { … }           tant que ; break sort de la boucle, continue passe au tour suivant
   # commentaire
 Un pipeline peut continuer à la ligne suivante en commençant par ->.
@@ -241,6 +248,25 @@ Outils
 ];
 
 /// Texte d'aide ; `None` donne la liste générale.
+/// Options (`--x`) qu'une commande intégrée accepte, d'après son aide.
+/// `None` si la commande n'a pas d'aide.
+pub fn flags(cmd: &str) -> Option<Vec<String>> {
+    let (_, usage, _, ex) = COMMANDS.iter().find(|(n, ..)| *n == cmd)?;
+    let mut out: Vec<String> = Vec::new();
+    for text in std::iter::once(usage).chain(ex.iter()) {
+        for (i, _) in text.match_indices("--") {
+            let f: String = text[i + 2..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            if !f.is_empty() && !out.contains(&f) {
+                out.push(f);
+            }
+        }
+    }
+    Some(out)
+}
+
 pub fn help(topic: Option<&str>) -> Result<String, String> {
     let en = crate::i18n::english();
     // description d'une commande dans la langue choisie

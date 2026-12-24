@@ -85,6 +85,7 @@ let mut i = 0
 while $i < 3 { i = $i + 1 }
 ```
 
+`match` picks a case by value: `match $f.type { "file" { … } "dir" { … } else { … } }`.
 `while` repeats while the condition is true; in `for` and `while`,
 `break` leaves the loop and `continue` skips to the next turn.
 `( … )` gives the result of a command. `$l.0` is the first element of a

@@ -479,6 +479,33 @@ impl Checker<'_> {
                 positional += 1;
             }
         }
+        if !c.external
+            && !self.functions.contains_key(&c.name)
+            && builtins::lookup(&c.name).is_some()
+        {
+            if let Some(known) = crate::help::flags(&c.name) {
+                for a in &c.args {
+                    if let Arg::Flag { name, span } = a {
+                        if !known.iter().any(|k| k == name) {
+                            let list = if known.is_empty() {
+                                "aucune option".to_string()
+                            } else {
+                                known
+                                    .iter()
+                                    .map(|k| format!("--{k}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            };
+                            self.diag(
+                                Severity::Warning,
+                                format!("`{}` ne connaît pas l'option --{name} ({list})", c.name),
+                                *span,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         if !c.external {
             if let Some(sig) = self.functions.get(&c.name).cloned() {
                 let mut count = 0;

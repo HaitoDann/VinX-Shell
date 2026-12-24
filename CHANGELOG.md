@@ -42,6 +42,10 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+- Nouveau : `match valeur { "a", "b" { … } else { … } }`, aussi comme valeur (`let x = match …`).
+- Nouvelles commandes : `sqrt`, `pow`, `median`, `zip`, `chunk`, `flatten`.
+- `vxs check` (et F7 dans l'IDE) signale une option inconnue d'une commande intégrée, ex. `sort --reverse` (l'option est `--desc`).
+
 ## 1.0.0-beta.4 — 2026-12-23
 
 **Les 12 points bloquants trouvés par quatre testeurs IA sont corrigés.**

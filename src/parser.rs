@@ -12,12 +12,12 @@ use crate::lexer::{lex, StrPart, Token, TokenKind};
 
 /// Builtins dont les arguments sont des noms de champs.
 const FIELD_COMMANDS: &[&str] = &[
-    "sort", "select", "sum", "avg", "min", "max", "uniq", "group-by",
+    "sort", "select", "sum", "avg", "median", "min", "max", "uniq", "group-by",
 ];
 
 const KEYWORDS: &[&str] = &[
     "let", "mut", "if", "else", "for", "in", "and", "or", "not", "true", "false", "null", "try",
-    "catch", "def", "return", "use", "while", "break", "continue",
+    "catch", "def", "return", "use", "while", "break", "continue", "match",
 ];
 
 pub fn parse(src: &str) -> Result<Program> {
@@ -449,6 +449,9 @@ impl Parser {
         if self.is_word("if") {
             return self.if_stmt();
         }
+        if self.is_word("match") {
+            return self.match_stmt();
+        }
         if self.is_word("try") {
             self.next();
             let body = self.block()?;
@@ -656,6 +659,91 @@ impl Parser {
             }
         }
         Ok(Stmt::Pipeline(self.pipeline()?))
+    }
+
+    /// `match valeur { "a", "b" { … }  1 { … }  else { … } }` : traduit en
+    /// `if` enchaînés sur une variable cachée (la valeur est calculée une fois).
+    #[inline(never)]
+    fn match_stmt(&mut self) -> Result<Stmt> {
+        let start = self.next().span; // `match`
+        let subject = self.expr()?;
+        if *self.kind() != TokenKind::LBrace {
+            return self.err("`{` attendu après la valeur de `match`");
+        }
+        self.next();
+        const HIDDEN: &str = "match·valeur";
+        let mut arms: Vec<(Vec<Expr>, Block)> = Vec::new();
+        let mut otherwise = None;
+        loop {
+            self.skip_newlines();
+            if *self.kind() == TokenKind::RBrace {
+                self.next();
+                break;
+            }
+            if *self.kind() == TokenKind::Eof {
+                return self.err("`}` attendu pour fermer `match`");
+            }
+            if self.is_word("else") {
+                if otherwise.is_some() {
+                    return self.err("un seul `else` dans `match`");
+                }
+                self.next();
+                otherwise = Some(self.block()?);
+                continue;
+            }
+            if otherwise.is_some() {
+                return self.err("`else` doit être le dernier cas de `match`");
+            }
+            let mut pats = vec![self.expr()?];
+            while *self.kind() == TokenKind::Comma {
+                self.next();
+                self.skip_newlines();
+                pats.push(self.expr()?);
+            }
+            arms.push((pats, self.block()?));
+        }
+        let span = start.to(Span::new(self.prev_end(), self.prev_end()));
+        let var = || Expr::new(ExprKind::Var(HIDDEN.into()), subject.span);
+        let mut chain: Option<Block> = otherwise;
+        for (pats, body) in arms.into_iter().rev() {
+            let cond = pats
+                .into_iter()
+                .map(|p| {
+                    let sp = p.span;
+                    Expr::new(
+                        ExprKind::Binary(BinOp::Eq, Box::new(var()), Box::new(p)),
+                        sp,
+                    )
+                })
+                .reduce(|a, b| {
+                    let sp = a.span.to(b.span);
+                    Expr::new(ExprKind::Binary(BinOp::Or, Box::new(a), Box::new(b)), sp)
+                })
+                .expect("au moins un motif");
+            chain = Some(vec![Stmt::If {
+                cond,
+                then: body,
+                otherwise: chain,
+                span,
+            }]);
+        }
+        let mut block = vec![Stmt::Let {
+            name: HIDDEN.into(),
+            mutable: false,
+            value: Pipeline {
+                elements: vec![Element::Expr(subject.clone())],
+                optional: false,
+                span: subject.span,
+            },
+            span: subject.span,
+        }];
+        block.extend(chain.unwrap_or_default());
+        Ok(Stmt::If {
+            cond: Expr::new(ExprKind::Literal(Literal::Bool(true)), start),
+            then: block,
+            otherwise: None,
+            span,
+        })
     }
 
     fn if_stmt(&mut self) -> Result<Stmt> {
@@ -998,8 +1086,12 @@ impl Parser {
                     ));
                 }
                 // `if … { a } else { b }` comme valeur
-                if w == "if" {
-                    let stmt = self.if_stmt()?;
+                if w == "if" || w == "match" {
+                    let stmt = if w == "if" {
+                        self.if_stmt()?
+                    } else {
+                        self.match_stmt()?
+                    };
                     let span = span.to(Span::new(self.prev_end(), self.prev_end()));
                     return Ok(Expr::new(ExprKind::If(Box::new(stmt)), span));
                 }

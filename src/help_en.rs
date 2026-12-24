@@ -55,6 +55,12 @@ pub const DESC: &[(&str, &str)] = &[
     ("disk", "Space of the disk holding the path: {total, free, used, percent}."),
     ("range", "Integers from start to end included, produced on demand (stream): range 1 1000000000 -> first 3 is immediate."),
     ("round", "Rounds a number."),
+    ("sqrt", "Square root."),
+    ("pow", "Power."),
+    ("median", "Middle value (median)."),
+    ("zip", "Pairs two lists element by element."),
+    ("chunk", "Splits a list into chunks."),
+    ("flatten", "Flattens a list of lists by one level."),
     ("http", "Web request. The site must be allowed (`web site.com` in needs). JSON is decoded; a 4xx/5xx code is an error, except with --full which returns {status, headers, body}."),
     ("sqlite", "Queries an SQLite database. The ? receive the values (no injection possible). A SELECT returns a table; a modification returns {changes} and is logged."),
     ("archive", "Creates, lists or extracts .zip, .tar, .tar.gz archives. Nothing is written outside the extraction folder; links are refused."),
@@ -150,6 +156,7 @@ VXS basics
   ls . -> each { print .name }  each: for each element ($it, or each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         loops; ( … ) gives the result of a command
+  match $t { \"a\", \"b\" { … } else { … } }  picks a case by value
   while $n < 10 { … }           while loop; break leaves the loop, continue skips to the next turn
   # comment
 A pipeline can continue on the next line starting with ->.
