@@ -127,7 +127,7 @@ impl Report {
 /// Builtins qui lisent ou écrivent leurs arguments chemins.
 fn path_effects(cmd: &str, index: usize) -> Option<bool /* écriture ? */> {
     match (cmd, index) {
-        ("ls" | "open" | "cd", 0) => Some(false),
+        ("ls" | "open" | "cd" | "wasm", 0) => Some(false),
         ("cp", 0) => Some(false),
         ("cp", 1) | ("mv", _) => Some(true),
         ("mkdir" | "rm", _) => Some(true),

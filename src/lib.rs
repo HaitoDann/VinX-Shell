@@ -39,6 +39,7 @@ pub mod suggest;
 pub mod trash;
 pub mod trust;
 pub mod value;
+mod wasm;
 
 pub use error::{ErrorKind, Result, VxsError};
 pub use interpreter::{Interpreter, Mode};

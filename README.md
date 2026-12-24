@@ -11,6 +11,7 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 - **`vxs undo`** : `rm`, `mv`, `cp --force` et `save` passent par une corbeille ; la dernière exécution s'annule d'une commande.
 - **Secrets** : une valeur `secret` n'est jamais affichée ni journalisée.
 - **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
+- **Modules WebAssembly** : `wasm ./calcul.wasm add 40 2` appelle une fonction écrite en Rust, C… et compilée en WASM, pour le calcul qui doit aller vite. Le module tourne dans un bac à sable : il ne reçoit ni fichiers, ni réseau, ni programmes (un module qui en demande est refusé), sa mémoire et son temps sont limités par `needs`, et il faut `read` sur le fichier.
 - **`--profile`** affiche à la fin le temps passé sur chaque ligne ; **`--step`** exécute pas à pas (Entrée = suivant, `v` = variables, `c` = continuer, `q` = arrêter).
 - **Journal d'audit** automatique de chaque action et de chaque refus de permission.
 - **Pas de `sh -c`** : les programmes externes reçoivent un argv direct.

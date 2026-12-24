@@ -3,6 +3,17 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("module WASM de plus de 64 Mo", "WASM module over 64 MB"),
+    ("module WASM invalide : {}", "invalid WASM module: {}"),
+    ("le module WASM demande `{}::{}` : refusé (un module ne reçoit ni fichiers, ni réseau, ni programmes ; il ne fait que calculer)", "the WASM module asks for `{}::{}`: refused (a module gets no files, network or programs; it can only compute)"),
+    ("argument WASM : {} attendu, reçu {}", "WASM argument: {} expected, got {}"),
+    ("usage : wasm fichier.wasm fonction [arguments…]", "usage: wasm file.wasm function [arguments…]"),
+    ("nom de fonction WASM attendu (texte)", "WASM function name expected (text)"),
+    ("démarrage du module WASM : {}", "starting the WASM module: {}"),
+    ("le module n'exporte pas `{}` (fonctions : {})", "the module does not export `{}` (functions: {})"),
+    ("`{}` attend {} argument(s), reçu {}", "`{}` expects {} argument(s), got {}"),
+    ("module WASM : appel de l'hôte inattendu", "WASM module: unexpected host call"),
+    ("fonction `{}` inconnue", "unknown function `{}`"),
     ("la closure attend {} argument(s), reçu {}", "the closure expects {} argument(s), got {}"),
     ("la closure de `where` doit donner un bool, reçu {}", "the `where` closure must give a bool, got {}"),
     ("`call` attend une closure { |x| … }, reçu {}", "`call` expects a closure { |x| … }, got {}"),

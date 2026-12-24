@@ -57,6 +57,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
     ("call", "call $closure [arguments…]", "Appelle une closure { |x| … } ; l'entrée du pipeline est le premier argument.", &["let double = { |x| $x * 2 }", "call $double 21", "5 -> call $double"]),
+    ("wasm", "wasm fichier.wasm fonction [arguments…]", "Appelle une fonction d'un module WebAssembly, dans un bac à sable : le module ne peut que calculer sur des nombres (ni fichiers, ni réseau, ni programmes). Demande read sur le fichier.", &["wasm ./calcul.wasm add 40 2"]),
     ("sqrt", "… -> sqrt", "Racine carrée.", &["16 -> sqrt"]),
     ("pow", "… -> pow exposant", "Puissance.", &["2 -> pow 10"]),
     ("median", "… -> median [.champ]", "Valeur du milieu (médiane).", &["[3, 1, 2] -> median", "ls . -> median .size"]),

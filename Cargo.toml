@@ -33,6 +33,7 @@ toml = "1.2.3"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
@@ -43,6 +44,7 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+wat = "1"
 
 # Paquet Debian/Ubuntu pour VinX OS : `cargo deb --target x86_64-unknown-linux-musl`
 [package.metadata.deb]

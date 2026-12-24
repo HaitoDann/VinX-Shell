@@ -21,7 +21,7 @@ Idées pour la suite, classées par priorité (après les chantiers 1 à 5).
 
 ## Après la 1.0 : performance et code rapide
 14. **Machine virtuelle pour `def`** et construction de textes plus rapide : ce sont les deux cas où VXS est en retard sur Python (voir `bench/comparaison`).
-15. **Modules WebAssembly** : la partie qui doit aller vite (calcul, jeu, traitement d'image) est écrite en Rust, C ou Zig, compilée en `.wasm` et appelée comme une commande VXS ; enfermée par construction, elle suit `needs`. Option de compilation, absente du VXS de base pour qu'il reste léger.
+15. ~~**Modules WebAssembly**~~ : fait (`wasm fichier.wasm fonction …`). Finalement inclus de base (+1,2 Mo, démarrage inchangé) : l'interpréteur `wasmi` ne compile rien à la volée et le module ne reçoit aucun accès au système. Plus tard : passer des textes et des listes, pas seulement des nombres.
 16. **VXS langage de script d'un moteur** (comme Lua dans les jeux) : VXS est déjà une bibliothèque Rust, à exposer proprement.
 
 ## Priorité 4 : VinX OS

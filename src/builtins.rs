@@ -32,7 +32,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe",
     "mkdir", "rm", "cp", "mv", "save", "open", "from", "to", "error", "exit", "sandbox", "help",
-    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call",
+    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call", "wasm",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -46,6 +46,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "first" => first,
         "length" => length,
         "call" => call,
+        "wasm" => crate::wasm::wasm,
         "lines" => lines,
         "trim" => trim,
         "describe" => describe,

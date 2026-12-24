@@ -55,6 +55,12 @@
 - **`vxs convert`** n'exécute rien ; les constructions risquées sont marquées `# DANGER` et les autres jamais devinées.
 - **`vxs check`** signale maintenant l'usage du réseau par `http` (`web hôte`, ou `net` si l'adresse est calculée).
 
+## Modules WebAssembly et closures (décembre 2026)
+
+- `wasm` : le module ne reçoit **aucune** fonction de l'hôte ; un module qui en importe une (WASI, fichiers, horloge…) est refusé avant de tourner. Il est validé à la compilation, exécuté par l'interpréteur `wasmi` (pas de compilation à la volée), par tranches de 20 millions d'instructions pour respecter Ctrl-C et `time`. Sa mémoire est limitée par `memory` (au plus 256 Mo), le fichier à 64 Mo, et il faut le droit `read` sur le fichier. Tests : `tests/step27_wasm.rs`.
+- Closures `{ |x| … }` : elles copient les variables visibles à leur création et s'exécutent avec les droits du script, jamais d'autres ; leur profondeur d'appel est limitée comme celle des fonctions.
+- `--step` lit les réponses sur l'entrée standard : un script lancé en pas à pas ne doit pas aussi lire l'entrée standard.
+
 ## Contrôle des tâches (Ctrl-Z, `jobs`, `fg`, `bg`)
 
 - Chaque programme lancé au premier plan du REPL a son propre groupe de processus. Une tâche en arrière-plan qui essaie de lire le clavier est arrêtée par le système (SIGTTIN) : elle ne peut pas voler ce qu'on tape ensuite dans VXS (mot de passe de `secret --ask`, `confirm`…).

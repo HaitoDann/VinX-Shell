@@ -56,6 +56,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("range", "Integers from start to end included, produced on demand (stream): range 1 1000000000 -> first 3 is immediate."),
     ("round", "Rounds a number."),
     ("call", "Calls a closure { |x| … }; the pipeline input is the first argument."),
+    ("wasm", "Calls a function of a WebAssembly module, in a sandbox: the module can only compute on numbers (no files, network or programs). Needs read on the file."),
     ("sqrt", "Square root."),
     ("pow", "Power."),
     ("median", "Middle value (median)."),
