@@ -517,7 +517,7 @@ impl Parser {
                 if let Some(t) = &ty {
                     const TYPES: &[&str] = &[
                         "any", "nothing", "bool", "int", "float", "size", "duration", "date",
-                        "string", "path", "list", "record", "secret",
+                        "string", "path", "list", "record", "secret", "closure",
                     ];
                     if !TYPES.contains(&t.as_str()) {
                         return Err(VxsError::at(
@@ -659,6 +659,42 @@ impl Parser {
             }
         }
         Ok(Stmt::Pipeline(self.pipeline()?))
+    }
+
+    /// `{ |a, b| … }` : les paramètres sont lus puis retirés, et le reste se
+    /// lit comme un bloc ordinaire.
+    #[inline(never)]
+    fn closure(&mut self) -> Result<Expr> {
+        let start = self.peek().span;
+        let open = self.pos;
+        self.pos += 2; // `{` `|`
+        let mut params = Vec::new();
+        loop {
+            let (name, _) = self.ident("nom de paramètre de la closure")?;
+            if params.contains(&name) {
+                return self.err(format!("paramètre `{name}` en double"));
+            }
+            params.push(name);
+            match self.kind() {
+                TokenKind::Comma => {
+                    self.next();
+                }
+                TokenKind::Pipe => {
+                    self.next();
+                    break;
+                }
+                _ => return self.err("`,` ou `|` attendu dans `{ |x| … }`"),
+            }
+        }
+        // `{ |a| corps }` → `{ corps }`
+        self.tokens.drain(open + 1..self.pos);
+        self.pos = open;
+        let body = self.block()?;
+        let span = start.to(Span::new(self.prev_end(), self.prev_end()));
+        Ok(Expr::new(
+            ExprKind::Closure(std::sync::Arc::new(ClosureDef { params, body })),
+            span,
+        ))
     }
 
     /// `match valeur { "a", "b" { … }  1 { … }  else { … } }` : traduit en
@@ -1169,6 +1205,14 @@ impl Parser {
                 }
                 let end = self.next().span;
                 Ok(Expr::new(ExprKind::List(items), span.to(end)))
+            }
+            TokenKind::LBrace
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Pipe)
+                ) =>
+            {
+                self.closure()
             }
             TokenKind::LBrace => {
                 self.next();

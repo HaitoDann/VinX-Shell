@@ -55,6 +55,7 @@ pub const DESC: &[(&str, &str)] = &[
     ("disk", "Space of the disk holding the path: {total, free, used, percent}."),
     ("range", "Integers from start to end included, produced on demand (stream): range 1 1000000000 -> first 3 is immediate."),
     ("round", "Rounds a number."),
+    ("call", "Calls a closure { |x| … }; the pipeline input is the first argument."),
     ("sqrt", "Square root."),
     ("pow", "Power."),
     ("median", "Middle value (median)."),
@@ -156,6 +157,7 @@ VXS basics
   ls . -> each { print .name }  each: for each element ($it, or each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         loops; ( … ) gives the result of a command
+  let big = { |f| $f.size > 1mb }    closure: ls . -> where $big, call $big $f
   match $t { \"a\", \"b\" { … } else { … } }  picks a case by value
   while $n < 10 { … }           while loop; break leaves the loop, continue skips to the next turn
   # comment

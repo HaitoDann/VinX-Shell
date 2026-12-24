@@ -56,6 +56,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("disk", "disk [chemin]", "Espace du disque qui contient le chemin : {total, free, used, percent}.", &["disk ~", "(disk ~).free"]),
     ("range", "range début fin [pas]", "Les entiers de début à fin inclus, produits à la demande (flux) : range 1 1000000000 -> first 3 est immédiat.", &["range 1 5", "range 0 100 10 -> sum"]),
     ("round", "… -> round [décimales]", "Arrondit un nombre.", &["3.14159 -> round 2"]),
+    ("call", "call $closure [arguments…]", "Appelle une closure { |x| … } ; l'entrée du pipeline est le premier argument.", &["let double = { |x| $x * 2 }", "call $double 21", "5 -> call $double"]),
     ("sqrt", "… -> sqrt", "Racine carrée.", &["16 -> sqrt"]),
     ("pow", "… -> pow exposant", "Puissance.", &["2 -> pow 10"]),
     ("median", "… -> median [.champ]", "Valeur du milieu (médiane).", &["[3, 1, 2] -> median", "ls . -> median .size"]),
@@ -146,6 +147,7 @@ Les bases de VXS
   ls . -> each { print .name }  each : pour chaque élément ($it, ou each f { … })
   if $x > 3 { … } else { … }    conditions
   for f in (ls .) { … }         boucles ; ( … ) donne le résultat d'une commande
+  let gros = { |f| $f.size > 1mb }   closure : ls . -> where $gros, call $gros $f
   match $t { \"a\", \"b\" { … } else { … } }  choisit un cas selon la valeur
   while $n < 10 { … }           tant que ; break sort de la boucle, continue passe au tour suivant
   # commentaire

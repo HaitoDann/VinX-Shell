@@ -31,6 +31,7 @@ pub mod parser;
 pub mod permissions;
 pub mod pkg;
 pub mod platform;
+pub mod profile;
 pub mod prompt;
 pub mod sandbox;
 pub mod stdlib;

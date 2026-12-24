@@ -49,6 +49,8 @@ usage :
 
 options :
   --dry-run        affiche les actions qui modifient le système sans les faire
+  --profile        affiche à la fin le temps passé sur chaque ligne
+  --step           pas à pas : montre chaque instruction et les variables
   --require-trust  refuse les scripts jamais validés (ou VXS_REQUIRE_TRUST=1)
   -l, --login      shell de connexion : reprend les réglages de /etc/profile
                    et ~/.profile (PATH, langue…)
@@ -93,6 +95,8 @@ usage:
 
 options:
   --dry-run        shows the actions that modify the system without doing them
+  --profile        shows at the end the time spent on each line
+  --step           step by step: shows each statement and the variables
   --require-trust  refuses scripts never approved (or VXS_REQUIRE_TRUST=1)
   -l, --login      login shell: takes the settings of /etc/profile
                    and ~/.profile (PATH, language…)
@@ -190,6 +194,8 @@ fn real_main() -> ExitCode {
 
     let mut args = argv.into_iter();
     let mut dry_run = false;
+    let mut profile = false;
+    let mut step = false;
     let mut no_config = false;
     let mut require_trust = std::env::var("VXS_REQUIRE_TRUST").is_ok_and(|v| v == "1");
     let mut code: Option<String> = None;
@@ -202,6 +208,8 @@ fn real_main() -> ExitCode {
         }
         match a.as_str() {
             "--dry-run" => dry_run = true,
+            "--profile" => profile = true,
+            "--step" => step = true,
             "--require-trust" => require_trust = true,
             "--no-config" => no_config = true,
             // shell de connexion (`chsh`, `su -l`) : même comportement
@@ -239,6 +247,13 @@ fn real_main() -> ExitCode {
 
     let mut it = Interpreter::new(Policy::unrestricted());
     it.dry_run = dry_run;
+    if profile {
+        it.profile = Some(Box::new(vxs::profile::Profile::new()));
+    }
+    if profile || step {
+        // chaque instruction passe par l'interpréteur pour être mesurée ou montrée
+        vxs::interpreter::vm::force(Some(false));
+    }
     it.set_var(
         "args",
         Value::List(rest.into_iter().map(Value::String).collect()),
@@ -338,7 +353,14 @@ fn real_main() -> ExitCode {
         let needs = vxs::permissions::extract_needs(&src).0.map(|(n, _)| n);
         let _ = a.run_started(src.as_bytes(), needs.as_deref());
     }
-    match it.run_source(&src, mode) {
+    if step {
+        it.step = Some((src.as_str().into(), true));
+    }
+    let r = it.run_source(&src, mode);
+    if let Some(p) = &it.profile {
+        eprint!("{}", p.report(&src));
+    }
+    match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if matches!(e.kind, ErrorKind::Exit(_)) => exit_code(&e),
         Err(e) => {

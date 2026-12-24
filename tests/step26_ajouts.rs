@@ -99,3 +99,51 @@ fn toutes_les_options_sont_dans_l_aide() {
         }
     }
 }
+
+#[test]
+fn closures() {
+    let code = "let seuil = 2\nlet gros = { |x| $x > $seuil }\nprint ([1, 2, 3, 4] -> where $gros -> length)\nlet double = { |x| $x * 2 }\nprint (call $double 21)\nprint (5 -> call $double)\ndef appliquer(f: closure, v) { call $f $v }\nprint (appliquer $double 4)\nprint (call { |a, b| $a + $b } 2 3)";
+    assert_eq!(run(code), "2\n42\n10\n8\n5\n");
+    let d = tempfile::tempdir().unwrap();
+    let (ok, _, err) = vxs(&["-c", "call { |a| $a } 1 2"], d.path());
+    assert!(!ok && err.contains("attend 1 argument"), "{err}");
+}
+
+#[test]
+fn profil_et_pas_a_pas() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join("s.vxs"),
+        "let mut t = 0\nfor i in (range 1 100) {\n    t = $t + $i\n}\nprint $t\n",
+    )
+    .unwrap();
+    let (ok, out, err) = vxs(&["--profile", "s.vxs"], d.path());
+    assert!(ok && out == "5050\n", "{err}");
+    assert!(
+        err.contains("profil :") && err.contains("t = $t + $i") && err.contains("100"),
+        "{err}"
+    );
+    let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
+        .args(["--step", "s.vxs"])
+        .current_dir(d.path())
+        .env("VXS_LANG", "fr")
+        .env("VXS_UNDO", "0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    let mut o = o;
+    o.stdin.take().unwrap().write_all(b"\n\nv\nq\n").unwrap();
+    let r = o.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        err.contains("[pas à pas] ligne 1") && err.contains("$t (int) = 0"),
+        "{err}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&r.stdout).contains("5050"),
+        "q n'a pas arrêté"
+    );
+}

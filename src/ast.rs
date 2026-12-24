@@ -103,6 +103,13 @@ pub struct FnDef {
 
 pub type Block = Vec<Stmt>;
 
+/// `{ |a, b| … }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosureDef {
+    pub params: Vec<String>,
+    pub body: Block,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pipeline {
     pub elements: Vec<Element>,
@@ -221,6 +228,8 @@ pub enum ExprKind {
     /// Chaîne interpolée `"… $x …"`.
     Interp(Vec<StrPart>),
     Var(String),
+    /// `{ |x| … }`
+    Closure(std::sync::Arc<ClosureDef>),
     /// Nom nu ou `.nom` dans un `where` : champ de la ligne courante.
     /// Hors `where`, `.nom` vaut `$it.nom`.
     Field(String),

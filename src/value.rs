@@ -25,6 +25,25 @@ pub enum Value {
     Record(Vec<(String, Value)>),
     /// Texte confidentiel : jamais affiché ni journalisé (`******`).
     Secret(Secret),
+    /// Bloc `{ |x| … }` : appelé par `where`, `call` ou une fonction.
+    Closure(Closure),
+}
+
+/// Une closure garde une copie des variables visibles à sa création ; elle
+/// n'a pas d'autres droits que ceux du script.
+#[derive(Clone)]
+pub struct Closure(pub std::sync::Arc<(crate::ast::ClosureDef, Vec<(String, Value)>)>);
+
+impl PartialEq for Closure {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for Closure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "closure |{}|", self.0 .0.params.join(", "))
+    }
 }
 
 /// Valeur d'un secret. Son texte n'est lisible que par [`Secret::expose`]
@@ -129,6 +148,7 @@ impl Value {
             Value::Duration(_) => "duration",
             Value::Date(_) => "date",
             Value::List(_) => "list",
+            Value::Closure(_) => "closure",
             Value::Record(_) => "record",
             Value::Secret(_) => "secret",
         }
@@ -487,6 +507,7 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::Nothing => write!(f, ""),
+            Value::Closure(c) => write!(f, "{{ |{}| … }}", c.0 .0.params.join(", ")),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Int(i) => write!(f, "{i}"),
             Value::Float(x) => f.write_str(&format_float(*x)),
@@ -637,6 +658,7 @@ impl Value {
         match self {
             Value::Secret(s) if expose => J::String(s.expose().to_string()),
             Value::Secret(_) => J::String(MASK.into()),
+            Value::Closure(c) => J::String(Value::Closure(c.clone()).to_string()),
             Value::Nothing => J::Null,
             Value::Bool(b) => J::Bool(*b),
             Value::Int(i) => J::from(*i),

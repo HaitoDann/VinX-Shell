@@ -667,6 +667,13 @@ impl Checker<'_> {
         match &e.kind {
             ExprKind::Literal(_) | ExprKind::Field(_) => {}
             ExprKind::Var(n) => self.var_ref(n, e.span),
+            ExprKind::Closure(c) => {
+                let vars: Vec<(&str, bool)> =
+                    c.params.iter().map(|p| (p.as_str(), false)).collect();
+                let loops = std::mem::replace(&mut self.in_loop, 0);
+                self.with_scope(&vars, |ck| ck.block(&c.body));
+                self.in_loop = loops;
+            }
             ExprKind::Interp(parts) => {
                 for p in parts {
                     if let StrPart::Var { name, span, .. } = p {

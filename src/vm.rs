@@ -540,7 +540,7 @@ impl Compiler {
                 });
             }
             // `if` comme valeur : interprété
-            ExprKind::If(_) | ExprKind::Concat(_) => return None,
+            ExprKind::If(_) | ExprKind::Concat(_) | ExprKind::Closure(_) => return None,
             ExprKind::Try(inner) => {
                 let t = self.emit(Op::TryStart(0));
                 self.expr(inner)?;

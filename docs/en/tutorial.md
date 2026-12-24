@@ -85,6 +85,7 @@ let mut i = 0
 while $i < 3 { i = $i + 1 }
 ```
 
+A closure is a block kept in a variable: `let big = { |f| $f.size > 1mb }`, then `ls . -> where $big` or `call $big $f`.
 `match` picks a case by value: `match $f.type { "file" { … } "dir" { … } else { … } }`.
 `while` repeats while the condition is true; in `for` and `while`,
 `break` leaves the loop and `continue` skips to the next turn.

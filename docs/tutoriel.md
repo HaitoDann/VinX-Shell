@@ -85,6 +85,7 @@ let mut i = 0
 while $i < 3 { i = $i + 1 }
 ```
 
+Une closure est un bloc qu'on garde dans une variable : `let gros = { |f| $f.size > 1mb }`, puis `ls . -> where $gros` ou `call $gros $f`.
 `match` choisit un cas selon une valeur : `match $f.type { "file" { … } "dir" { … } else { … } }`.
 `while` répète tant que la condition est vraie ; dans `for` et `while`,
 `break` sort de la boucle et `continue` passe au tour suivant.

@@ -3,6 +3,14 @@
 //! les trous dans l'ordre et `{0}`, `{1}`… par position.
 
 pub const EN: &[(&str, &str)] = &[
+    ("la closure attend {} argument(s), reçu {}", "the closure expects {} argument(s), got {}"),
+    ("la closure de `where` doit donner un bool, reçu {}", "the `where` closure must give a bool, got {}"),
+    ("`call` attend une closure { |x| … }, reçu {}", "`call` expects a closure { |x| … }, got {}"),
+    ("usage : call $closure [arguments…]", "usage: call $closure [arguments…]"),
+    ("nom de paramètre de la closure", "closure parameter name"),
+    ("`,` ou `|` attendu dans `{ |x| … }`", "`,` or `|` expected in `{ |x| … }`"),
+    ("paramètre `{}` en double", "duplicate parameter `{}`"),
+    ("arrêt demandé", "stop requested"),
     ("`{` attendu après la valeur de `match`", "`{` expected after the `match` value"),
     ("`}` attendu pour fermer `match`", "`}` expected to close `match`"),
     ("un seul `else` dans `match`", "only one `else` in `match`"),

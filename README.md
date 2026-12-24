@@ -11,6 +11,7 @@ Un shell sécurisé écrit en Rust, futur shell officiel de VinX OS. Il tourne d
 - **`vxs undo`** : `rm`, `mv`, `cp --force` et `save` passent par une corbeille ; la dernière exécution s'annule d'une commande.
 - **Secrets** : une valeur `secret` n'est jamais affichée ni journalisée.
 - **`--dry-run`** : toute action qui modifie le système (programme externe, `mkdir`, `rm`, `cp`, `mv`, `save`) est affichée au lieu d'être faite.
+- **`--profile`** affiche à la fin le temps passé sur chaque ligne ; **`--step`** exécute pas à pas (Entrée = suivant, `v` = variables, `c` = continuer, `q` = arrêter).
 - **Journal d'audit** automatique de chaque action et de chaque refus de permission.
 - **Pas de `sh -c`** : les programmes externes reçoivent un argv direct.
 
@@ -109,7 +110,7 @@ Guides : [tutoriel](docs/tutoriel.md) · [je viens de bash](docs/depuis-bash.md)
        -> sort .modified
    ```
 5. **`.champ` désigne un champ de l'élément en cours**, dans `where`, `each`, `sort` et `select` : `.size`, `.name`.
-6. **`if`, `for`, `while`, `each` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }`, `for f in (ls .) { … }`, `while $n < 10 { … }` (avec `break` et `continue`), `match $t { "file" { … } "dir", "link" { … } else { … } }`, et `ls . -> each { print .name }` (`$it` désigne l'élément, ou `each f { … }` pour le nommer).
+6. **`if`, `for`, `while`, `each` et `def` utilisent des accolades** : `if $x > 3 { … } else { … }`, `for f in (ls .) { … }`, `while $n < 10 { … }` (avec `break` et `continue`), `match $t { "file" { … } "dir", "link" { … } else { … } }`, les closures `let gros = { |f| $f.size > 1mb }` (utilisées par `where $gros` ou `call $gros $f` ; elles copient les variables visibles et n'ont pas plus de droits que le script), et `ls . -> each { print .name }` (`$it` désigne l'élément, ou `each f { … }` pour le nommer).
 7. **Les unités se lisent naturellement** : tailles `5mb`, durées `30s`, `5min`, `7d`, dates `now - 7d`.
 8. **`needs { … }` en tête, si on veut restreindre le script** :
    ```vxs

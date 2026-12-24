@@ -175,7 +175,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.vxs",
-          "match": "(?<=^|\\||->|\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help|clear|cls|now|sleep|split|join|replace|upper|lower|contains|starts-with|ends-with|matches|find|sum|avg|min|max|round|sqrt|pow|median|zip|chunk|flatten|reverse|uniq|last|skip|group-by|date|format-date|into|range|prompt-info|exists|disk|http|sqlite|archive|input|confirm|choose|secret|reveal|history|jobs|fg|bg)(?![\\w-])"
+          "match": "(?<=^|\\||->|\\{|;|\\()\\s*\\b(print|ls|cd|pwd|sort|select|first|length|lines|trim|describe|mkdir|rm|cp|mv|save|open|from|to|error|sandbox|help|clear|cls|now|sleep|split|join|replace|upper|lower|contains|starts-with|ends-with|matches|find|sum|avg|min|max|call|round|sqrt|pow|median|zip|chunk|flatten|reverse|uniq|last|skip|group-by|date|format-date|into|range|prompt-info|exists|disk|http|sqlite|archive|input|confirm|choose|secret|reveal|history|jobs|fg|bg)(?![\\w-])"
         },
         {
           "name": "entity.name.function.call.vxs",

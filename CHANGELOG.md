@@ -42,6 +42,9 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+- Nouveau : closures `{ |x| … }` gardées dans une variable, utilisées par `where $f`, `call $f …` ou passées à une fonction (`def g(f: closure)`).
+- Nouveau : `vxs --profile script.vxs` (temps par ligne) et `vxs --step script.vxs` (pas à pas avec les variables).
+
 - Nouveau : `match valeur { "a", "b" { … } else { … } }`, aussi comme valeur (`let x = match …`).
 - Nouvelles commandes : `sqrt`, `pow`, `median`, `zip`, `chunk`, `flatten`.
 - `vxs check` (et F7 dans l'IDE) signale une option inconnue d'une commande intégrée, ex. `sort --reverse` (l'option est `--desc`).

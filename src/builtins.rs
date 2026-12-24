@@ -32,7 +32,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
 pub const NAMES: &[&str] = &[
     "print", "ls", "cd", "pwd", "sort", "select", "first", "length", "lines", "trim", "describe",
     "mkdir", "rm", "cp", "mv", "save", "open", "from", "to", "error", "exit", "sandbox", "help",
-    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg",
+    "clear", "cls", "now", "sleep", "history", "jobs", "fg", "bg", "call",
 ];
 
 pub fn lookup(name: &str) -> Option<BuiltinFn> {
@@ -45,6 +45,7 @@ pub fn lookup(name: &str) -> Option<BuiltinFn> {
         "select" => select,
         "first" => first,
         "length" => length,
+        "call" => call,
         "lines" => lines,
         "trim" => trim,
         "describe" => describe,
@@ -592,6 +593,36 @@ fn sandbox(it: &mut Interpreter, _input: Value, args: Vec<BArg>) -> Result<Value
         ),
         ("job_object".into(), Value::Bool(cfg!(windows))),
     ]))
+}
+
+/// `call $f a b` ou `a -> call $f` : appelle une closure `{ |x| … }`.
+fn call(it: &mut Interpreter, input: Value, args: Vec<BArg>) -> Result<Value> {
+    let (vals, _) = split("call", args, &[])?;
+    let mut vals = vals.into_iter();
+    let (f, span) = match vals.next() {
+        Some((Value::Closure(c), s)) => (c, s),
+        Some((v, s)) => {
+            return Err(VxsError::at(
+                ErrorKind::Type,
+                format!(
+                    "`call` attend une closure {{ |x| … }}, reçu {}",
+                    v.type_name()
+                ),
+                s,
+            ))
+        }
+        None => {
+            return Err(VxsError::new(
+                ErrorKind::Syntax,
+                "usage : call $closure [arguments…]",
+            ))
+        }
+    };
+    let mut list: Vec<Value> = vals.map(|(v, _)| v).collect();
+    if !matches!(input, Value::Nothing) {
+        list.insert(0, input);
+    }
+    it.call_closure(&f, list, span)
 }
 
 #[cfg(test)]

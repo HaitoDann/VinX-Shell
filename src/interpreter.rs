@@ -86,6 +86,10 @@ pub struct Interpreter {
     depth: usize,
     pub policy: Policy,
     pub dry_run: bool,
+    /// `--profile` : temps par ligne.
+    pub profile: Option<Box<crate::profile::Profile>>,
+    /// `--step` : pas à pas (texte du script, et `false` après `c`).
+    pub step: Option<(std::sync::Arc<str>, bool)>,
     pub cwd: PathBuf,
     pub home: PathBuf,
     /// Sortie de `print` et des valeurs affichées (remplaçable en test).
@@ -158,6 +162,8 @@ impl Interpreter {
             depth: 0,
             policy,
             dry_run: false,
+            profile: None,
+            step: None,
             cwd,
             home,
             out: Box::new(std::io::stdout()),
@@ -608,6 +614,154 @@ impl Interpreter {
         }
     }
 
+    /// `--step` : montre l'instruction et attend une touche.
+    #[inline(never)]
+    #[cold]
+    fn step_pause(&mut self, s: &Stmt) -> Result<()> {
+        use std::io::{BufRead, Write};
+        let Some((src, _)) = self.step.clone() else {
+            return Ok(());
+        };
+        let Some(sp) = stmt_span(s) else {
+            return Ok(());
+        };
+        if sp.start > src.len() {
+            return Ok(()); // instruction d'un module `use`
+        }
+        let line = src[..sp.start].matches('\n').count() + 1;
+        let code = src.lines().nth(line - 1).unwrap_or("").trim();
+        loop {
+            let (on, off) = if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                ("\x1b[36m", "\x1b[0m")
+            } else {
+                ("", "")
+            };
+            eprint!("{on}[pas à pas] ligne {line} :{off} {code}\n  Entrée = suivant, v = variables, c = continuer, q = arrêter > ");
+            let _ = std::io::stderr().flush();
+            let mut answer = String::new();
+            if std::io::stdin().lock().read_line(&mut answer).unwrap_or(0) == 0 {
+                self.step = None; // plus d'entrée : on continue sans s'arrêter
+                return Ok(());
+            }
+            match answer.trim() {
+                "" | "n" => return Ok(()),
+                "c" => {
+                    if let Some(st) = self.step.as_mut() {
+                        st.1 = false;
+                    }
+                    return Ok(());
+                }
+                "q" => return Err(VxsError::at(ErrorKind::Exit(130), "arrêt demandé", sp)),
+                "v" => {
+                    let mut seen: Vec<&str> = Vec::new();
+                    for scope in self.scopes.iter().rev() {
+                        for (name, var) in scope.0.iter().rev() {
+                            if name.contains('·') || seen.contains(&name.as_str()) {
+                                continue;
+                            }
+                            seen.push(name);
+                            let mut shown = var.value.to_string().replace('\n', " ");
+                            if shown.chars().count() > 60 {
+                                shown = shown.chars().take(60).collect::<String>() + "…";
+                            }
+                            eprintln!("    ${name} ({}) = {shown}", var.value.type_name());
+                        }
+                    }
+                    if seen.is_empty() {
+                        eprintln!("    (aucune variable)");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `{ |x| … }` : copie des variables visibles (la plus proche gagne).
+    #[inline(never)]
+    fn make_closure(&self, def: &ClosureDef) -> crate::value::Closure {
+        let mut vars: Vec<(String, Value)> = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for (name, var) in scope.0.iter().rev() {
+                if !vars.iter().any(|(n, _)| n == name) {
+                    vars.push((name.clone(), var.value.clone()));
+                }
+            }
+        }
+        crate::value::Closure(Arc::new((def.clone(), vars)))
+    }
+
+    /// Appelle une closure avec ses arguments (dans l'ordre de `|a, b|`).
+    pub(crate) fn call_closure(
+        &mut self,
+        c: &crate::value::Closure,
+        args: Vec<Value>,
+        span: Span,
+    ) -> Result<Value> {
+        let (def, captured) = &*c.0;
+        if args.len() != def.params.len() {
+            return Err(VxsError::at(
+                ErrorKind::Syntax,
+                format!(
+                    "la closure attend {} argument(s), reçu {}",
+                    def.params.len(),
+                    args.len()
+                ),
+                span,
+            ));
+        }
+        if self.depth >= MAX_DEPTH {
+            return Err(VxsError::at(
+                ErrorKind::User,
+                format!("trop d'appels imbriqués (plus de {MAX_DEPTH})"),
+                span,
+            ));
+        }
+        let mut scope = Scope::new();
+        for (n, v) in captured.iter().rev() {
+            scope.insert(
+                n.clone(),
+                Var {
+                    value: v.clone(),
+                    mutable: false,
+                },
+            );
+        }
+        for (n, v) in def.params.iter().zip(args) {
+            scope.insert(
+                n.clone(),
+                Var {
+                    value: v,
+                    mutable: false,
+                },
+            );
+        }
+        let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+        self.depth += 1;
+        let r = stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || self.body_value(&def.body));
+        self.depth -= 1;
+        self.scopes = saved;
+        match r {
+            Err(e) if e.kind == ErrorKind::Return => {
+                Ok(e.payload.map(|b| *b).unwrap_or(Value::Nothing))
+            }
+            r => r,
+        }
+    }
+
+    #[inline(never)]
+    fn stmt_profiled(&mut self, s: &Stmt) -> Result<()> {
+        let at = stmt_span(s).map_or(usize::MAX, |sp| sp.start);
+        if let Some(p) = self.profile.as_mut() {
+            p.busy = true;
+        }
+        let t = Instant::now();
+        let r = self.stmt(s);
+        if let Some(p) = self.profile.as_mut() {
+            p.record(at, t.elapsed());
+        }
+        r
+    }
+
     pub fn run(&mut self, program: &Program) -> Result<()> {
         match self.block(&program.stmts) {
             Err(e) if e.kind == ErrorKind::Return => Err(VxsError {
@@ -655,6 +809,15 @@ impl Interpreter {
     }
 
     fn stmt(&mut self, s: &Stmt) -> Result<()> {
+        if let Some(p) = self.profile.as_mut() {
+            if !p.busy {
+                return self.stmt_profiled(s);
+            }
+            p.busy = false;
+        }
+        if matches!(self.step, Some((_, true))) {
+            self.step_pause(s)?;
+        }
         self.checkpoint()?;
         match s {
             Stmt::Let {
@@ -911,6 +1074,52 @@ impl Interpreter {
                         ));
                     }
                     Flow::Val(self.expr(e, None)?)
+                }
+                // `where $gros` avec `let gros = { |f| … }`
+                (
+                    Element::Where {
+                        cond:
+                            Expr {
+                                kind: ExprKind::Var(name),
+                                ..
+                            },
+                        span,
+                        ..
+                    },
+                    input,
+                ) if matches!(self.lookup_var(name), Some(Value::Closure(_))) => {
+                    let Some(Value::Closure(c)) = self.lookup_var(name).cloned() else {
+                        unreachable!()
+                    };
+                    let items = match self.materialize(input)? {
+                        Value::List(l) => l,
+                        v => {
+                            return Err(VxsError::at(
+                                ErrorKind::Type,
+                                format!("`where` attend une liste, reçu {}", v.type_name()),
+                                *span,
+                            ))
+                        }
+                    };
+                    let mut kept = Vec::new();
+                    for item in items {
+                        self.checkpoint()?;
+                        match self.call_closure(&c, vec![item.clone()], *span)? {
+                            Value::Bool(true) => kept.push(item),
+                            Value::Bool(false) => {}
+                            v => {
+                                return Err(VxsError::at(
+                                    ErrorKind::Type,
+                                    format!(
+                                        "la closure de `where` doit donner un bool, reçu {}",
+                                        v.type_name()
+                                    ),
+                                    *span,
+                                ))
+                            }
+                        }
+                    }
+                    Flow::Val(Value::List(kept))
                 }
                 (Element::Where { cond, span, code }, Flow::Stream(s)) => {
                     let chunk = vm::cached(code, || vm::compile_cond(cond));
@@ -2071,6 +2280,7 @@ impl Interpreter {
     pub fn expr(&mut self, e: &Expr, row: Option<&Value>) -> Result<Value> {
         let at = |err: VxsError| err.with_span(e.span);
         Ok(match &e.kind {
+            ExprKind::Closure(def) => Value::Closure(self.make_closure(def)),
             ExprKind::Literal(l) => match l {
                 Literal::Nothing => Value::Nothing,
                 Literal::Bool(b) => Value::Bool(*b),
