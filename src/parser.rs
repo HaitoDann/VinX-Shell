@@ -581,6 +581,7 @@ impl Parser {
                 doc,
                 body,
                 span: start.to(Span::new(end, end)),
+                code: Default::default(),
             })));
         }
         if self.is_word("use") {

@@ -82,7 +82,7 @@ pub struct Interpreter {
     /// Variables fournies par l'hôte (`$env`, `$args`), en lecture seule et
     /// visibles partout, y compris dans les fonctions.
     globals: HashMap<String, Value>,
-    functions: HashMap<String, Arc<FnDef>>,
+    functions: HashMap<String, Arc<FnDef>, foldhash::fast::RandomState>,
     depth: usize,
     pub policy: Policy,
     pub dry_run: bool,
@@ -158,7 +158,7 @@ impl Interpreter {
         Interpreter {
             scopes: vec![Scope::new()],
             globals: HashMap::from([("env".to_string(), Value::Record(env))]),
-            functions: HashMap::new(),
+            functions: HashMap::default(),
             depth: 0,
             policy,
             dry_run: false,
@@ -674,6 +674,18 @@ impl Interpreter {
                 _ => {}
             }
         }
+    }
+
+    /// Appel d'une fonction `def` depuis la machine virtuelle.
+    pub(crate) fn call_named(&mut self, name: &str, args: Vec<BArg>, span: Span) -> Result<Value> {
+        let Some(f) = self.functions.get(name).cloned() else {
+            return Err(VxsError::at(
+                ErrorKind::Name,
+                format!("fonction `{name}` inconnue"),
+                span,
+            ));
+        };
+        self.call(&f, Value::Nothing, args, span)
     }
 
     /// `{ |x| … }` : copie des variables visibles (la plus proche gagne).
@@ -1637,11 +1649,34 @@ impl Interpreter {
             },
         );
 
-        let saved = std::mem::replace(&mut self.scopes, vec![scope]);
-        self.depth += 1;
-        let r = self.body_value(&f.body);
-        self.depth -= 1;
-        self.scopes = saved;
+        // corps compilé (au premier appel, quand les fonctions qu'il appelle
+        // sont connues) : les arguments vont directement dans les emplacements
+        let chunk = vm::cached(&f.code, || {
+            let names: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+            vm::compile_fn(&names, &f.body, self.functions.keys().cloned().collect())
+        });
+        let r = match chunk.as_deref() {
+            Some(c) if scope.0.len() == f.params.len() + 1 => {
+                let mut frame = vm::Frame::new(c);
+                for (slot, (_, var)) in frame.slots.iter_mut().zip(scope.0) {
+                    *slot = var.value;
+                }
+                let saved = std::mem::replace(&mut self.scopes, vec![Scope::new()]);
+                self.depth += 1;
+                let r = self.run_chunk(c, &mut frame);
+                self.depth -= 1;
+                self.scopes = saved;
+                r
+            }
+            _ => {
+                let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+                self.depth += 1;
+                let r = self.body_value(&f.body);
+                self.depth -= 1;
+                self.scopes = saved;
+                r
+            }
+        };
         // erreur dans une fonction d'un module : la position est dans le
         // module ; on la montre, puis l'erreur pointe sur l'appel
         let r = match r {

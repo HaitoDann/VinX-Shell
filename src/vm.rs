@@ -79,6 +79,8 @@ enum Op {
     AssignOuter(u32, u32),
     /// `$x = …` sur une variable locale non `mut` (nom, position).
     Immutable(u32, u32),
+    /// Appel d'une fonction `def` (nom, nombre d'arguments, position).
+    CallFn(u32, u16, u32),
 }
 
 /// Calcul entier direct, assemblé en fermetures à la compilation.
@@ -185,6 +187,25 @@ pub fn compile_body(var: &str, body: &[Stmt], kind: Kind) -> Option<Chunk> {
     Some(c.finish())
 }
 
+/// Corps d'une fonction `def` : un emplacement par paramètre puis `in`.
+/// `fns` : fonctions déjà définies (seuls leurs appels sont compilés ; une
+/// commande intégrée ou un programme laisse le corps à l'interpréteur).
+pub fn compile_fn(params: &[&str], body: &[Stmt], fns: Vec<String>) -> Option<Chunk> {
+    if !enabled() {
+        return None;
+    }
+    let mut c = Compiler::new(params.first().copied().unwrap_or("in"));
+    c.fns = fns;
+    for p in params.iter().skip(1) {
+        c.declare(p, false)?;
+    }
+    if !params.is_empty() {
+        c.declare("in", false)?;
+    }
+    c.value_block(body)?;
+    Some(c.finish())
+}
+
 /// Bytecode d'une condition de `where` (`$it` = l'élément).
 pub fn compile_cond(cond: &Expr) -> Option<Chunk> {
     if !enabled() {
@@ -210,6 +231,8 @@ struct Compiler {
     chunk: Chunk,
     /// Portées lexicales (chaque `if` en ouvre une).
     scopes: Vec<Vec<Local>>,
+    /// Fonctions `def` connues à la compilation (appels compilés).
+    fns: Vec<String>,
 }
 
 impl Compiler {
@@ -224,6 +247,7 @@ impl Compiler {
                 slot: 0,
                 mutable: false,
             }]],
+            fns: Vec::new(),
         }
     }
 
@@ -235,6 +259,7 @@ impl Compiler {
                     | Op::OuterField(..)
                     | Op::OuterAccess(..)
                     | Op::AssignOuter(..)
+                    | Op::CallFn(..)
                     | Op::Display
                     | Op::PathLit(..)
             )
@@ -580,7 +605,33 @@ impl Compiler {
                 }
             }
             // `(expr)` seul
-            ExprKind::Sub(p) => self.expr(Self::simple(p)?)?,
+            ExprKind::Sub(p) => match (p.elements.as_slice(), p.optional) {
+                ([Element::Command(cmd)], false)
+                    if !cmd.external
+                        && self.fns.contains(&cmd.name)
+                        && cmd.args.len() < u16::MAX as usize
+                        && cmd
+                            .args
+                            .iter()
+                            .all(|a| matches!(a, crate::ast::Arg::Positional(_))) =>
+                {
+                    for a in &cmd.args {
+                        let crate::ast::Arg::Positional(e) = a else {
+                            unreachable!()
+                        };
+                        self.expr(e)?;
+                    }
+                    // position de l'appel, puis celle de chaque argument
+                    let (n, sp) = (self.name(&cmd.name), self.span(cmd.span));
+                    for a in &cmd.args {
+                        if let crate::ast::Arg::Positional(e) = a {
+                            self.span(e.span);
+                        }
+                    }
+                    self.emit(Op::CallFn(n, cmd.args.len() as u16, sp));
+                }
+                _ => self.expr(Self::simple(p)?)?,
+            },
         }
         Some(())
     }
@@ -979,6 +1030,16 @@ impl Interpreter {
                     self.display(super::Flow::Val(v))?;
                 }
                 Op::Checkpoint => self.checkpoint()?,
+                Op::CallFn(n, argc, at) => {
+                    let spans = &c.spans[at as usize + 1..at as usize + 1 + argc as usize];
+                    let args: Vec<crate::builtins::BArg> = stack
+                        .drain(stack.len() - argc as usize..)
+                        .zip(spans)
+                        .map(|(v, s)| crate::builtins::BArg::Val(v, *s))
+                        .collect();
+                    let v = self.call_named(&c.names[n as usize], args, sp(at))?;
+                    stack.push(v);
+                }
                 Op::AssignOuter(n, at) => {
                     let v = stack.pop().unwrap();
                     self.assign(&c.names[n as usize], v, sp(at))?;

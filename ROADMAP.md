@@ -16,7 +16,7 @@ Idées pour la suite, classées par priorité (après les chantiers 1 à 5).
 ## Priorité 3 : usage quotidien
 8. ~~**Contrôle des tâches** : Ctrl-Z, `bg`, `fg`.~~ **Fait** (Linux ; reste : lancer directement en arrière-plan avec `&`).
 9. **Expressions dans le texte** : `"total : (1 + 2)"`.
-10. **Machine virtuelle pour les fonctions `def`** (aujourd'hui : boucles `each` / `where` / `for`).
+10. ~~**Machine virtuelle pour les fonctions `def`**~~ : fait (fonctions sans commande intégrée ni programme externe ; les autres restent interprétées).
 11. **`vxs build` multiplateforme** : exécutable Windows depuis Linux, ARM (Raspberry Pi).
 
 ## Après la 1.0 : performance et code rapide

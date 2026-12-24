@@ -99,6 +99,8 @@ pub struct FnDef {
     pub doc: Option<String>,
     pub body: Block,
     pub span: Span,
+    /// Corps compilé par la machine virtuelle (au premier appel).
+    pub code: Code,
 }
 
 pub type Block = Vec<Stmt>;

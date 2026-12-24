@@ -147,3 +147,37 @@ fn profil_et_pas_a_pas() {
         "q n'a pas arrêté"
     );
 }
+
+/// Les fonctions `def` compilées par la machine virtuelle donnent les mêmes
+/// résultats et les mêmes erreurs (texte et position) que l'interpréteur.
+#[test]
+fn def_compile_comme_l_interpreteur() {
+    let cas = [
+        "def fib(n: int) { if $n < 2 { $n } else { (fib ($n - 1)) + (fib ($n - 2)) } }\nprint (fib 15)",
+        "def f(a, b) { let c = $a * 2\n $c + $b }\nprint (f 3 4)",
+        "def g(n: int) { $n + 1 }\ndef h(x) { (g $x) }\nprint (h \"texte\")",
+        "def k(x) { $x + $absente }\nprint (k 1)",
+        "def z() { 42 }\nprint (z)",
+        "def r(n: int) { (r ($n + 1)) }\nprint (r 0)",
+    ];
+    for code in cas {
+        let d = tempfile::tempdir().unwrap();
+        let out = |vm: &str| {
+            let o = Command::new(env!("CARGO_BIN_EXE_vxs"))
+                .args(["-c", code])
+                .current_dir(d.path())
+                .env("VXS_LANG", "fr")
+                .env("VXS_VM", vm)
+                .env("VXS_AUDIT_LOG", d.path().join("audit.log"))
+                .output()
+                .unwrap();
+            format!(
+                "{:?}\n{}\n{}",
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            )
+        };
+        assert_eq!(out("1"), out("0"), "différence pour :\n{code}");
+    }
+}

@@ -42,6 +42,8 @@ peuvent encore changer avant la version finale.
 
 ## [Non publié]
 
+- Plus rapide : les fonctions `def` qui ne font que calculer (et appeler d'autres fonctions) sont compilées par la machine virtuelle ; `fib 24` passe de 56 à 35 ms.
+
 - Nouveau : closures `{ |x| … }` gardées dans une variable, utilisées par `where $f`, `call $f …` ou passées à une fonction (`def g(f: closure)`).
 - Nouveau : `vxs --profile script.vxs` (temps par ligne) et `vxs --step script.vxs` (pas à pas avec les variables).
 
