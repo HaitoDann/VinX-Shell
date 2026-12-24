@@ -317,14 +317,48 @@ impl Parser {
         if *self.kind() == k {
             Ok(self.next().span)
         } else {
-            let mut m = format!("{what} attendu, trouvé {}", self.describe());
-            if let TokenKind::Word(w) = self.kind() {
-                if let Some(h) = glued_operator(w) {
-                    m += &h;
-                }
-            }
-            self.err(m)
+            self.expect_failed(what)
         }
+    }
+    // à part (et froid) : les blocs imbriqués appellent `expect` à chaque
+    // niveau, la pile ne doit pas payer pour le message d'erreur
+    #[cold]
+    #[inline(never)]
+    fn expect_failed<T>(&self, what: &str) -> Result<T> {
+        let mut m = format!("{what} attendu, trouvé {}", self.describe());
+        if let TokenKind::Word(w) = self.kind() {
+            if let Some(h) = glued_operator(w) {
+                m += &h;
+            }
+        }
+        self.err(m)
+    }
+    #[cold]
+    #[inline(never)]
+    fn bare_word<T>(&self, w: &str) -> Result<T> {
+        if crate::builtins::lookup(w).is_some() {
+            return self.err(format!(
+                "`{w}` est une commande : pour utiliser son résultat dans un calcul, mettez-la entre parenthèses, ex. ({w} … -> length)"
+            ));
+        }
+        self.err(format!(
+            "mot nu `{w}` inattendu dans une expression : écrivez \"{w}\" pour du texte ou ${w} pour une variable"
+        ))
+    }
+    #[cold]
+    #[inline(never)]
+    fn unclosed_block(&self, open: Span) -> VxsError {
+        // montrer où le bloc s'ouvre, pas la fin du fichier
+        let line = self
+            .src
+            .get(..open.start)
+            .map_or(0, |s| s.matches('\n').count())
+            + 1;
+        VxsError::at(
+            ErrorKind::Syntax,
+            format!("`}}` manquant : le bloc ouvert ligne {line} n'est jamais fermé"),
+            open,
+        )
     }
     fn skip_newlines(&mut self) {
         while *self.kind() == TokenKind::Newline {
@@ -422,17 +456,7 @@ impl Parser {
         self.skip_separators();
         while *self.kind() != TokenKind::RBrace {
             if *self.kind() == TokenKind::Eof {
-                // montrer où le bloc s'ouvre, pas la fin du fichier
-                let line = self
-                    .src
-                    .get(..open.start)
-                    .map_or(0, |s| s.matches('\n').count())
-                    + 1;
-                return Err(VxsError::at(
-                    ErrorKind::Syntax,
-                    format!("`}}` manquant : le bloc ouvert ligne {line} n'est jamais fermé"),
-                    open,
-                ));
+                return Err(self.unclosed_block(open));
             }
             stmts.push(self.stmt()?);
             self.end_of_stmt()?;
@@ -805,6 +829,7 @@ impl Parser {
         })
     }
 
+    #[inline(never)]
     fn if_stmt(&mut self) -> Result<Stmt> {
         let start = self.next().span; // `if`
         let cond = self.expr()?;
@@ -1170,14 +1195,7 @@ impl Parser {
                         self.next();
                         return Ok(Expr::new(ExprKind::Field(s.clone()), span));
                     }
-                    if crate::builtins::lookup(&w).is_some() {
-                        return self.err(format!(
-                            "`{w}` est une commande : pour utiliser son résultat dans un calcul, mettez-la entre parenthèses, ex. ({w} … -> length)"
-                        ));
-                    }
-                    return self.err(format!(
-                        "mot nu `{w}` inattendu dans une expression : écrivez \"{w}\" pour du texte ou ${w} pour une variable"
-                    ));
+                    return self.bare_word(&w);
                 }
                 self.next();
                 Ok(Expr::new(ExprKind::Literal(lit), span))
